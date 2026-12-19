@@ -1,22 +1,23 @@
 <!doctype html>
 <html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>指文字リスト｜手話データ集め</title><link rel="icon" href="data:,"><link rel="stylesheet" href="site.css"></head>
-<body>
-<nav class="top"><b>手話データ集め</b><a href="./" >ホーム</a><a href="camera/" >手話カメラ</a><a href="words.html" >単語リスト</a><a href="yubimoji.html" aria-current="page">指文字リスト</a></nav>
-<main>
+<title>指文字リスト｜手話データ集め</title><link rel="icon" href="data:,">
+<meta name="description" content="手話をカメラで読み取る仕組みの試作。手話カメラ、単語リスト、指文字リスト。">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=BIZ+UDPGothic:wght@400;700&family=Doto:wght@700&display=swap">
+<link rel="stylesheet" href="site.css"></head><body><div class="shell"><aside class="side"><div class="logo">手話データ集め<small>試作</small></div><a class="pill" href="./"><svg viewBox="0 0 24 24"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>ホーム</a><a class="pill" href="camera/"><svg viewBox="0 0 24 24"><path d="M4 8h3l2-2h6l2 2h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>手話カメラ</a><a class="pill" href="words.html"><svg viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01"/></svg>単語リスト<em>317</em></a><a class="pill" href="yubimoji.html" aria-current="page"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="6.5" height="6.5" rx="2"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="2"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="2"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="2"/></svg>指文字リスト<em>86</em></a><div class="sidenote"><span class="tag">録画はこの端末の中だけ</span><br>映像や録画は、このサイトに送られません。録画は、本人から同意をもらった分だけにしてください。</div></aside><main>
 <h1>指文字リスト</h1>
 <p class="sub">86項目。手の形と動きは、ろう者に確認して、あとから入れます。</p>
-<p><a class="btn" href="data/yubimoji.csv" download="指文字リスト.csv">CSVをダウンロード（確認欄つき）</a></p>
+<div class="bar" style="margin-top:18px"><a class="btn" href="data/yubimoji.csv" download="指文字リスト.csv">CSVをダウンロード（確認欄つき）</a></div>
 <div id="groups"></div>
-</main>
+</main></div>
 <script>
 fetch("data/yubimoji.json").then((r) => r.json()).then((d) => {
   const by = new Map();
   for (const y of d) { if (!by.has(y.cat)) by.set(y.cat, []); by.get(y.cat).push(y); }
   document.getElementById("groups").replaceChildren(...[...by].flatMap(([cat, items]) => {
-    const h = document.createElement("h3"); h.textContent = cat + "（" + items.length + "）";
-    const g = document.createElement("div"); g.className = "grid";
-    g.append(...items.map((y) => { const c = document.createElement("div"); c.className = "cell"; const b = document.createElement("b"); b.textContent = y.ch; const s = document.createElement("span"); s.textContent = y.id; c.append(b, s); return c; }));
+    const h = document.createElement("h3"); h.textContent = cat; const n = document.createElement("span"); n.textContent = items.length + "個"; h.append(n);
+    const g = document.createElement("div"); g.className = "chars";
+    g.append(...items.map((y) => { const t = document.createElement("div"); t.className = "tile"; const i = document.createElement("i"); i.textContent = y.id; const b = document.createElement("b"); b.textContent = y.ch; t.append(i, b); return t; }));
     return [h, g];
   }));
 });
