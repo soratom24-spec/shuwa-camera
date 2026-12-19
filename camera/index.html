@@ -49,6 +49,9 @@
   th { color:var(--sub); font-weight:400; font-size:12px; }
   tr:last-child td { border-bottom:0; }
   #msg { color:var(--warn); min-height:1.6em; font-size:14px; margin:8px 6px 0; }
+  .speaker { background:var(--white); border-radius:24px; padding:6px 18px 16px; margin-top:12px; }
+  .speaker select, .speaker input[type=text] { background:var(--bg); box-shadow:none; }
+  .who { margin:2px 4px 8px; padding:8px 16px; background:var(--soft); border-radius:18px; font-size:13px; }
   .folder { display:flex; gap:10px; align-items:center; background:var(--soft); border-radius:22px; padding:10px 16px; font-size:13px; margin-bottom:12px; }
   .folder[data-state=none], .folder[data-state=ask], .folder[data-state=error] { background:var(--lime); }
   .folder span { flex:1; }
@@ -71,6 +74,20 @@
       <canvas id="points"></canvas>
       <div id="overlay" aria-live="polite"></div>
       <div id="badge" hidden>記録中</div>
+    </div>
+    <div id="speakerBox" class="speaker">
+      <label for="speakerPick">話者（先に選ぶか、新しく登録してから始めます）</label>
+      <select id="speakerPick"></select>
+      <div id="speakerNew" hidden>
+        <div class="row">
+          <div style="flex:1"><label for="newSpeaker">話者ID（名前は入れない）</label><input id="newSpeaker" type="text" maxlength="12"></div>
+          <div style="flex:1"><label for="newConsent">同意ID</label><input id="newConsent" type="text" maxlength="12"></div>
+        </div>
+        <label for="newSignType">手話の種類</label>
+        <select id="newSignType"><option>日本手話</option><option>日本語対応手話・中間型</option><option>分からない</option></select>
+        <div class="check"><input id="newAgreed" type="checkbox"><label for="newAgreed" style="margin:0;color:var(--text)">この人から、録画してAIの学習に使う同意をもらった</label></div>
+        <button id="speakerDecide" class="primary">この人で決める</button>
+      </div>
     </div>
     <p id="status" class="sub">カメラは止まっています。</p>
     <button id="start" class="primary">カメラを始める</button>
@@ -103,18 +120,12 @@
         <input id="newWord" type="text" placeholder="言葉を足す" maxlength="30">
         <button id="addWord" style="white-space:nowrap">追加</button>
       </div>
-      <div class="row">
-        <div style="flex:1"><label for="speaker">話者ID（名前は入れない）</label><input id="speaker" type="text" placeholder="S01" maxlength="12"></div>
-        <div style="flex:1"><label for="consent">同意ID</label><input id="consent" type="text" placeholder="C01" maxlength="12"></div>
-      </div>
-      <label for="signType">手話の種類</label>
-      <select id="signType"><option>日本手話</option><option>日本語対応手話・中間型</option><option>分からない</option></select>
+      <p id="whoNow" class="who"></p>
       <div class="row">
         <div style="flex:1"><label for="dialect">方言（この表し方をする地域）</label><select id="dialect"></select></div>
         <div style="flex:1"><label for="dialectNote">方言のメモ（任意・例：大阪の表し方）</label><input id="dialectNote" type="text" maxlength="30" placeholder="地域名は市区町村まで"></div>
       </div>
       <p class="sub">同じ言葉でも地域で表し方が違うときは、方言を変えて、別の表し方として登録してください。</p>
-      <div class="check"><input id="agreed" type="checkbox"><label for="agreed" style="margin:0;color:var(--text)">この人から、録画してAIの学習に使う同意をもらった</label></div>
       <button id="record" class="primary">録る（スペースキー）</button>
       <p class="sub">2秒数えたあとに手話をして、手を下ろすと保存します。</p>
       <table><thead id="countHead"></thead><tbody id="counts"></tbody></table>
