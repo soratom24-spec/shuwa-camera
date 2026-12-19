@@ -17,7 +17,7 @@
 <div id="extra"></div>
 </main></div>
 <script type="module">
-import { openDb, allSamples } from "./camera/store.js?v=609c30fa";
+import { openDb, allSamples } from "./camera/store.js?v=036cacd0";
 const $ = (id) => document.getElementById(id);
 let words = [], cat = "すべて", stat = "すべて";
 const info = new Map();   // 言葉 -> { n: 本数, people: Set, dialects: Map }
@@ -27,6 +27,7 @@ async function loadCounts() {
   try {
     const db = await openDb();
     for (const s of await allSamples(db)) {
+      if (s.word.startsWith("指文字・")) continue;   // 指文字は、指文字リストのほうで数える
       if (!info.has(s.word)) info.set(s.word, { n: 0, people: new Set(), dialects: new Map() });
       const x = info.get(s.word);
       x.n++; x.people.add(s.speakerId);

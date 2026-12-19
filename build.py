@@ -64,6 +64,7 @@ async function loadCounts() {
   try {
     const db = await openDb();
     for (const s of await allSamples(db)) {
+      if (s.word.startsWith("指文字・")) continue;   // 指文字は、指文字リストのほうで数える
       if (!info.has(s.word)) info.set(s.word, { n: 0, people: new Set(), dialects: new Map() });
       const x = info.get(s.word);
       x.n++; x.people.add(s.speakerId);
@@ -130,21 +131,57 @@ open("words.html", "w").write(words)
 
 yubi = HEAD.format(title="指文字リスト｜手話データ集め") + side("grid") + '''<main>
 <h1>指文字リスト</h1>
-<p class="sub">86項目。手の形と動きは、ろう者に確認して、あとから入れます。</p>
+<p class="sub">86項目。手の形と動きは、ろう者に確認して、あとから入れます。登録は、手話カメラの「言葉」から「指文字　あ」のように選びます。</p>
+<div class="stats" id="stats"></div>
+<div class="chips" id="status"></div>
 <div class="bar" style="margin-top:18px"><a class="btn" href="data/yubimoji.csv" download="指文字リスト.csv">CSVをダウンロード（確認欄つき）</a></div>
 <div id="groups"></div>
 </main></div>
-<script>
-fetch("data/yubimoji.json").then((r) => r.json()).then((d) => {
+<script type="module">
+import { openDb, allSamples } from "./camera/store.js";
+const PREFIX = "指文字・";
+const mk = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
+const info = new Map();   // 文字 -> 本数
+try {
+  const db = await openDb();
+  for (const s of await allSamples(db)) if (s.word.startsWith(PREFIX)) info.set(s.word.slice(PREFIX.length), (info.get(s.word.slice(PREFIX.length)) ?? 0) + 1);
+} catch (e) { console.error(e); }
+const d = await fetch("data/yubimoji.json").then((r) => r.json());
+const done = d.filter((y) => info.has(y.ch)).length;
+const total = [...info.values()].reduce((a, n) => a + n, 0);
+{
+  const box = document.getElementById("stats");
+  box.replaceChildren(...[[done + "/" + d.length, "登録ずみの指文字"], [String(total), "合計の本数"]].map(([n, l]) => { const s = mk("div", "stat"); s.append(mk("b", "", n), mk("span", "tag", l)); return s; }));
+}
+let stat = "すべて";
+function draw() {
   const by = new Map();
-  for (const y of d) { if (!by.has(y.cat)) by.set(y.cat, []); by.get(y.cat).push(y); }
+  for (const y of d) {
+    if (stat !== "すべて" && (stat === "登録ずみ") !== info.has(y.ch)) continue;
+    if (!by.has(y.cat)) by.set(y.cat, []);
+    by.get(y.cat).push(y);
+  }
   document.getElementById("groups").replaceChildren(...[...by].flatMap(([cat, items]) => {
-    const h = document.createElement("h3"); h.textContent = cat; const n = document.createElement("span"); n.textContent = items.length + "個"; h.append(n);
-    const g = document.createElement("div"); g.className = "chars";
-    g.append(...items.map((y) => { const t = document.createElement("div"); t.className = "tile"; const i = document.createElement("i"); i.textContent = y.id; const b = document.createElement("b"); b.textContent = y.ch; t.append(i, b); return t; }));
+    const h = mk("h3", "", cat); h.append(mk("span", "", items.length + "個"));
+    const g = mk("div", "chars");
+    g.append(...items.map((y) => {
+      const n = info.get(y.ch);
+      const t = mk("div", "tile" + (n ? " done" : ""));
+      t.append(mk("i", "", y.id), mk("b", "", y.ch));
+      if (n) t.append(mk("em", "ok", "✓ " + n + "本"));
+      return t;
+    }));
     return [h, g];
   }));
-});
+}
+const chipBox = document.getElementById("status");
+for (const [value, text] of [["すべて", "すべて"], ["登録ずみ", "✓ 登録ずみ（" + done + "）"], ["未登録", "未登録（" + (d.length - done) + "）"]]) {
+  const b = mk("button", "", text);
+  b.setAttribute("aria-pressed", String(value === stat));
+  b.onclick = () => { stat = value; chipBox.querySelectorAll("button").forEach((x) => x.setAttribute("aria-pressed", String(x === b))); draw(); };
+  chipBox.append(b);
+}
+draw();
 </script></body></html>
 '''
 open("yubimoji.html", "w").write(yubi)

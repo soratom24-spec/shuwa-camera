@@ -6,19 +6,55 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=BIZ+UDPGothic:wght@400;700&display=swap">
 <link rel="stylesheet" href="site.css"></head><body><div class="shell"><aside class="side"><div class="logo">手話データ集め<small>試作</small></div><a class="pill" href="./"><svg viewBox="0 0 24 24"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>ホーム</a><a class="pill" href="camera/"><svg viewBox="0 0 24 24"><path d="M4 8h3l2-2h6l2 2h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>手話カメラ</a><a class="pill" href="words.html"><svg viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01"/></svg>単語リスト<em>317</em></a><a class="pill" href="yubimoji.html" aria-current="page"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="6.5" height="6.5" rx="2"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="2"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="2"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="2"/></svg>指文字リスト<em>86</em></a><div class="sidenote"><span class="tag">録画はこの端末の中だけ</span><br>映像や録画は、このサイトに送られません。録画は、本人から同意をもらった分だけにしてください。</div></aside><main>
 <h1>指文字リスト</h1>
-<p class="sub">86項目。手の形と動きは、ろう者に確認して、あとから入れます。</p>
+<p class="sub">86項目。手の形と動きは、ろう者に確認して、あとから入れます。登録は、手話カメラの「言葉」から「指文字　あ」のように選びます。</p>
+<div class="stats" id="stats"></div>
+<div class="chips" id="status"></div>
 <div class="bar" style="margin-top:18px"><a class="btn" href="data/yubimoji.csv" download="指文字リスト.csv">CSVをダウンロード（確認欄つき）</a></div>
 <div id="groups"></div>
 </main></div>
-<script>
-fetch("data/yubimoji.json").then((r) => r.json()).then((d) => {
+<script type="module">
+import { openDb, allSamples } from "./camera/store.js";
+const PREFIX = "指文字・";
+const mk = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
+const info = new Map();   // 文字 -> 本数
+try {
+  const db = await openDb();
+  for (const s of await allSamples(db)) if (s.word.startsWith(PREFIX)) info.set(s.word.slice(PREFIX.length), (info.get(s.word.slice(PREFIX.length)) ?? 0) + 1);
+} catch (e) { console.error(e); }
+const d = await fetch("data/yubimoji.json").then((r) => r.json());
+const done = d.filter((y) => info.has(y.ch)).length;
+const total = [...info.values()].reduce((a, n) => a + n, 0);
+{
+  const box = document.getElementById("stats");
+  box.replaceChildren(...[[done + "/" + d.length, "登録ずみの指文字"], [String(total), "合計の本数"]].map(([n, l]) => { const s = mk("div", "stat"); s.append(mk("b", "", n), mk("span", "tag", l)); return s; }));
+}
+let stat = "すべて";
+function draw() {
   const by = new Map();
-  for (const y of d) { if (!by.has(y.cat)) by.set(y.cat, []); by.get(y.cat).push(y); }
+  for (const y of d) {
+    if (stat !== "すべて" && (stat === "登録ずみ") !== info.has(y.ch)) continue;
+    if (!by.has(y.cat)) by.set(y.cat, []);
+    by.get(y.cat).push(y);
+  }
   document.getElementById("groups").replaceChildren(...[...by].flatMap(([cat, items]) => {
-    const h = document.createElement("h3"); h.textContent = cat; const n = document.createElement("span"); n.textContent = items.length + "個"; h.append(n);
-    const g = document.createElement("div"); g.className = "chars";
-    g.append(...items.map((y) => { const t = document.createElement("div"); t.className = "tile"; const i = document.createElement("i"); i.textContent = y.id; const b = document.createElement("b"); b.textContent = y.ch; t.append(i, b); return t; }));
+    const h = mk("h3", "", cat); h.append(mk("span", "", items.length + "個"));
+    const g = mk("div", "chars");
+    g.append(...items.map((y) => {
+      const n = info.get(y.ch);
+      const t = mk("div", "tile" + (n ? " done" : ""));
+      t.append(mk("i", "", y.id), mk("b", "", y.ch));
+      if (n) t.append(mk("em", "ok", "✓ " + n + "本"));
+      return t;
+    }));
     return [h, g];
   }));
-});
+}
+const chipBox = document.getElementById("status");
+for (const [value, text] of [["すべて", "すべて"], ["登録ずみ", "✓ 登録ずみ（" + done + "）"], ["未登録", "未登録（" + (d.length - done) + "）"]]) {
+  const b = mk("button", "", text);
+  b.setAttribute("aria-pressed", String(value === stat));
+  b.onclick = () => { stat = value; chipBox.querySelectorAll("button").forEach((x) => x.setAttribute("aria-pressed", String(x === b))); draw(); };
+  chipBox.append(b);
+}
+draw();
 </script></body></html>

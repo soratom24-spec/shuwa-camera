@@ -2,7 +2,7 @@
 // ・ブラウザの中（IndexedDB）に保存する
 // ・「保存フォルダ」を決めると、同じデータをそのフォルダにも残す（samples/ と videos/）
 // 次に開いたとき、フォルダのデータを自動で読み込む。
-import { DIALECTS } from "./core.js?v=609c30fa";
+import { DIALECTS } from "./core.js?v=036cacd0";
 
 const ID_PATTERN = /^[A-Za-z0-9_-]{1,12}$/;
 const UID_PATTERN = /^[A-Za-z0-9-]{8,64}$/;

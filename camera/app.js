@@ -1,5 +1,5 @@
-import { frameFeatures, toSequence, classify, calibrate, evaluate, toCsv, DIALECTS, dialectOf } from "./core.js?v=609c30fa";
-import { openDb, tx, getMeta, setMeta, validSample, videoName, folderSupported, pickFolder, folderPermission, syncFolder, writeSample, deleteFromFolder, getUsers, saveUsers, writeUsers } from "./store.js?v=609c30fa";
+import { frameFeatures, toSequence, classify, calibrate, evaluate, toCsv, DIALECTS, dialectOf } from "./core.js?v=036cacd0";
+import { openDb, tx, getMeta, setMeta, validSample, videoName, folderSupported, pickFolder, folderPermission, syncFolder, writeSample, deleteFromFolder, getUsers, saveUsers, writeUsers } from "./store.js?v=036cacd0";
 
 const MEDIAPIPE = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.4.0";
 const MODELS = "https://storage.googleapis.com/mediapipe-models";
@@ -21,6 +21,8 @@ let waitHandsDown = false;
 let countdown = false;
 let folder = null;          // つながっている保存フォルダ
 let listWords = [];         // 単語リストの言葉
+let listYubi = [];          // 指文字リストの文字（登録するときの言葉は「指文字・あ」の形）
+const YUBI = "指文字・";
 let current = null;         // ログイン中のユーザー { speakerId, name, consentId, signType }。ログインなしのときは null
 let guest = false;          // ログインせずに使っている（読み取り・確かめるだけ）
 let users = [];             // 登録ずみのユーザー（名前つき）
@@ -237,13 +239,21 @@ $("goGuest").onclick = () => { location.hash = "guest"; route(); };
 function wordSelect() {
   const select = $("word"), current = select.value;
   const count = (w) => samples.filter((s) => s.word === w).length;
+  const label = (w, text) => el("option", count(w) ? `${text}（${count(w)}本）` : text, { value: w });
+  const plain = (w) => !w.startsWith(YUBI);
   const mine = el("optgroup", undefined, { label: "登録ずみ・追加した言葉" });
-  mine.append(...words.map((w) => el("option", count(w) ? `${w}（${count(w)}本）` : w, { value: w })));
+  mine.append(...words.filter(plain).map((w) => label(w, w)));
   const groups = [mine];
   const rest = listWords.filter((w) => !words.includes(w));
   if (rest.length) {
     const g = el("optgroup", undefined, { label: "単語リスト（まだ登録なし）" });
     g.append(...rest.map((w) => el("option", w, { value: w })));
+    groups.push(g);
+  }
+  if (listYubi.length) {
+    const done = listYubi.filter((c) => count(YUBI + c)).length;
+    const g = el("optgroup", undefined, { label: `指文字（${done}/${listYubi.length}種を登録ずみ）` });
+    g.append(...listYubi.map((c) => label(YUBI + c, `指文字　${c}`)));
     groups.push(g);
   }
   select.replaceChildren(...groups);
@@ -732,6 +742,10 @@ fetch("../data/words.json").then((r) => (r.ok ? r.json() : [])).then((d) => {
   listWords = [...new Set(d.map((x) => x.word))];
   render();
 }).catch(() => { /* 単語リストがない場所（手元の確認用）では、言葉の候補が出ないだけ */ });
+fetch("../data/yubimoji.json").then((r) => (r.ok ? r.json() : [])).then((d) => {
+  listYubi = [...new Set(d.map((x) => x.ch))];
+  render();
+}).catch(() => { /* 指文字リストがない場所では、選択肢に出ないだけ */ });
 
 await reload();
 route();

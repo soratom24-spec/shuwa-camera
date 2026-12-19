@@ -63,3 +63,4 @@ h3 span { font-size:12px; font-weight:400; color:var(--sub); background:var(--wh
 .tile em.no { background:var(--soft); color:var(--sub); }
 .tile.done { box-shadow:0 0 0 2px var(--lime) inset; background:var(--white); }
 .tile .meta { margin:0 0 6px; font-size:12px; color:#5a6064; }
+.chars .tile em { display:inline-block; margin-top:4px; padding:0 8px; font-size:11px; }
