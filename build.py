@@ -44,39 +44,86 @@ open("index.html", "w").write(home)
 words = HEAD.format(title="単語リスト｜手話データ集め") + side("list") + '''<main>
 <h1>単語リスト</h1>
 <p class="sub">手話検定5級相当の317語（暫定）。公式の単語リストではありません。手話検定の表し方は、日本手話と違うことがあります。</p>
+<div class="stats" id="stats"></div>
+<div class="note" id="empty" hidden>まだ登録したデータがありません。<a href="camera/">手話カメラ</a>で録ると、ここに本数が出ます。保存フォルダを使っているときは、手話カメラを一度開くと、フォルダのデータが反映されます。</div>
 <input id="q" class="search" type="search" placeholder="言葉を探す（例：ありがとう）" aria-label="言葉を探す">
+<div class="chips" id="status"></div>
 <div class="chips" id="chips"></div>
 <div class="bar"><span class="sub" id="count"></span><a class="btn" href="data/words.csv" download="検証単語リスト_5級相当.csv">CSVをダウンロード（確認欄つき）</a></div>
 <div class="tiles" id="rows"></div>
+<div id="extra"></div>
 </main></div>
-<script>
+<script type="module">
+import { openDb, allSamples } from "./camera/store.js";
 const $ = (id) => document.getElementById(id);
-let words = [], cat = "すべて";
+let words = [], cat = "すべて", stat = "すべて";
+const info = new Map();   // 言葉 -> { n: 本数, people: Set, dialects: Map }
+const mk = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
+
+async function loadCounts() {
+  try {
+    const db = await openDb();
+    for (const s of await allSamples(db)) {
+      if (!info.has(s.word)) info.set(s.word, { n: 0, people: new Set(), dialects: new Map() });
+      const x = info.get(s.word);
+      x.n++; x.people.add(s.speakerId);
+      const d = s.dialect || "共通・不明";
+      x.dialects.set(d, (x.dialects.get(d) ?? 0) + 1);
+    }
+  } catch (e) { console.error(e); }
+}
+
+function tile(word, id, category) {
+  const x = info.get(word);
+  const t = mk("div", "tile" + (x ? " done" : ""));
+  const top = mk("div", "top");
+  top.append(mk("i", "", id), x ? mk("em", "ok", "✓ " + x.n + "本") : mk("em", "no", "未登録"));
+  t.append(top, mk("b", "", word));
+  if (x) {
+    const dl = [...x.dialects].filter(([d]) => d !== "共通・不明").map(([d, n]) => d.replace(/（.*）/, "") + n).join("・");
+    t.append(mk("p", "meta", x.people.size + "人" + (dl ? "・" + dl : "")));
+  }
+  if (category) t.append(mk("span", "", category));
+  return t;
+}
+
 function draw() {
   const q = $("q").value.trim();
-  const hit = words.filter((w) => (cat === "すべて" || w.cat === cat) && (!q || w.word.includes(q)));
+  const hit = words.filter((w) => (cat === "すべて" || w.cat === cat) && (!q || w.word.includes(q))
+    && (stat === "すべて" || (stat === "登録ずみ") === info.has(w.word)));
   $("count").textContent = hit.length + "語";
-  $("rows").replaceChildren(...hit.map((w) => {
-    const t = document.createElement("div"); t.className = "tile";
-    const i = document.createElement("i"); i.textContent = w.id;
-    const b = document.createElement("b"); b.textContent = w.word;
-    const s = document.createElement("span"); s.textContent = w.cat;
-    t.append(i, b, s); return t;
-  }));
+  $("rows").replaceChildren(...hit.map((w) => tile(w.word, w.id, w.cat)));
 }
-fetch("data/words.json").then((r) => r.json()).then((d) => {
-  words = d;
-  const cats = ["すべて", ...new Set(d.map((w) => w.cat))];
-  $("chips").replaceChildren(...cats.map((c) => {
-    const b = document.createElement("button");
-    b.textContent = c === "すべて" ? "すべて（" + d.length + "）" : c + "（" + d.filter((w) => w.cat === c).length + "）";
-    b.setAttribute("aria-pressed", String(c === cat));
-    b.onclick = () => { cat = c; document.querySelectorAll("#chips button").forEach((x) => x.setAttribute("aria-pressed", String(x === b))); draw(); };
+
+function chips(box, labels, current, pick) {
+  box.replaceChildren(...labels.map(([value, label]) => {
+    const b = mk("button", "", label);
+    b.setAttribute("aria-pressed", String(value === current()));
+    b.onclick = () => { pick(value); box.querySelectorAll("button").forEach((x) => x.setAttribute("aria-pressed", String(x === b))); draw(); };
     return b;
   }));
-  draw();
-});
+}
+
+const [d] = await Promise.all([fetch("data/words.json").then((r) => r.json()), loadCounts()]);
+words = d;
+const listSet = new Set(d.map((w) => w.word));
+const done = d.filter((w) => info.has(w.word)).length;
+const total = [...info.values()].reduce((a, x) => a + x.n, 0);
+$("stats").replaceChildren(...[[done + "/" + d.length, "登録ずみの語"], [String(total), "合計の本数"]].map(([n, l]) => {
+  const s = mk("div", "stat"); s.append(mk("b", "", n), mk("span", "tag", l)); return s;
+}));
+$("empty").hidden = total > 0;
+chips($("status"), [["すべて", "すべて"], ["登録ずみ", "✓ 登録ずみ（" + done + "）"], ["未登録", "未登録（" + (d.length - done) + "）"]], () => stat, (v) => { stat = v; });
+const cats = ["すべて", ...new Set(d.map((w) => w.cat))];
+chips($("chips"), cats.map((c) => [c, c === "すべて" ? "全分類（" + d.length + "）" : c + "（" + d.filter((w) => w.cat === c).length + "）"]), () => cat, (v) => { cat = v; });
+const extra = [...info.keys()].filter((w) => !listSet.has(w));
+if (extra.length) {
+  const h = mk("h3", "", "リストにない登録語"); h.append(mk("span", "", extra.length + "語"));
+  const g = mk("div", "tiles"); g.append(...extra.map((w) => tile(w, "", "")));
+  $("extra").append(h, g);
+}
 $("q").oninput = draw;
+draw();
 </script></body></html>
 '''
 open("words.html", "w").write(words)

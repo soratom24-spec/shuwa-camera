@@ -56,3 +56,10 @@ h3 span { font-size:12px; font-weight:400; color:var(--sub); background:var(--wh
   h1 { font-size:30px; }
   .stat b { font-size:48px; }
 }
+
+.tile .top { display:flex; justify-content:space-between; align-items:center; }
+.tile em { font-style:normal; font-size:12px; border-radius:999px; padding:0 10px; }
+.tile em.ok { background:var(--lime); color:#2b3300; font-weight:700; }
+.tile em.no { background:var(--soft); color:var(--sub); }
+.tile.done { box-shadow:0 0 0 2px var(--lime) inset; background:var(--white); }
+.tile .meta { margin:0 0 6px; font-size:12px; color:#5a6064; }

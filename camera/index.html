@@ -49,6 +49,10 @@
   th { color:var(--sub); font-weight:400; font-size:12px; }
   tr:last-child td { border-bottom:0; }
   #msg { color:var(--warn); min-height:1.6em; font-size:14px; margin:8px 6px 0; }
+  .folder { display:flex; gap:10px; align-items:center; background:var(--soft); border-radius:22px; padding:10px 16px; font-size:13px; margin-bottom:12px; }
+  .folder[data-state=none], .folder[data-state=ask], .folder[data-state=error] { background:var(--lime); }
+  .folder span { flex:1; }
+  .folder button { flex:none; background:var(--dark); color:#fff; padding:5px 16px; font-size:13px; box-shadow:none; }
   [hidden] { display:none !important; }
   video#replay { width:100%; border-radius:22px; margin-top:10px; }
   p { margin:10px 4px; }
@@ -75,6 +79,7 @@
   </section>
 
   <section class="card">
+    <div id="folderBar" class="folder"><span id="folderText"></span><button id="folderBtn" hidden></button></div>
     <nav role="tablist">
       <button role="tab" data-tab="read" aria-selected="true">読み取る</button>
       <button role="tab" data-tab="record" aria-selected="false">登録する</button>
@@ -125,7 +130,9 @@
     </div>
 
     <div data-panel="data" hidden>
-      <p class="sub">録画はこのブラウザの中にだけ保存されます。消える前に書き出してください。</p>
+      <button id="folderChange" class="primary">保存フォルダを選ぶ・変える</button>
+      <p class="sub">データは、選んだフォルダの samples（点のデータ）と videos（動画）に残ります。次に開いたとき、自動で読み込みます。書類やデスクトップそのものは選べないので、専用のフォルダを作ってください。</p>
+      <p class="sub">下の書き出しは、共有や控えのためのコピーです。</p>
       <button id="exportFolder" class="primary">フォルダに書き出す（動画＋表）</button>
       <p class="sub">videos フォルダ、data.csv、landmarks.json ができます。</p>
       <button id="exportJson">点のデータだけ保存</button>

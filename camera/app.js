@@ -1,4 +1,5 @@
 import { frameFeatures, toSequence, classify, calibrate, evaluate, toCsv, DIALECTS, dialectOf } from "./core.js";
+import { openDb, tx, getMeta, setMeta, validSample, videoName, folderSupported, pickFolder, folderPermission, syncFolder, writeSample, deleteFromFolder } from "./store.js";
 
 const MEDIAPIPE = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.4.0";
 const MODELS = "https://storage.googleapis.com/mediapipe-models";
@@ -18,23 +19,12 @@ let detectors = null;
 let capture = null;         // いま取り込んでいる1回分
 let waitHandsDown = false;
 let countdown = false;
+let folder = null;          // つながっている保存フォルダ
+let listWords = [];         // 単語リストの言葉
 
-// ---- 保存（このブラウザの中だけ） ----
-const db = await new Promise((resolve, reject) => {
-  const req = indexedDB.open("shuwa-camera", 1);
-  req.onupgradeneeded = () => req.result.createObjectStore("samples", { keyPath: "uid" });
-  req.onsuccess = () => resolve(req.result);
-  req.onerror = () => reject(req.error);
-});
-
-function store(mode, run) {
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction("samples", mode);
-    const req = run(tx.objectStore("samples"));
-    tx.oncomplete = () => resolve(req?.result);
-    tx.onerror = tx.onabort = () => reject(tx.error);
-  });
-}
+// ---- 保存（ブラウザの中＋保存フォルダ） ----
+const db = await openDb();
+const store = (mode, run) => tx(db, "samples", mode, run);
 
 async function reload() {
   const all = await store("readonly", (s) => s.getAll());
@@ -77,11 +67,27 @@ function options(select, values) {
   if (values.includes(current)) select.value = current;
 }
 
+function wordSelect() {
+  const select = $("word"), current = select.value;
+  const count = (w) => samples.filter((s) => s.word === w).length;
+  const mine = el("optgroup", undefined, { label: "登録ずみ・追加した言葉" });
+  mine.append(...words.map((w) => el("option", count(w) ? `${w}（${count(w)}本）` : w, { value: w })));
+  const groups = [mine];
+  const rest = listWords.filter((w) => !words.includes(w));
+  if (rest.length) {
+    const g = el("optgroup", undefined, { label: "単語リスト（まだ登録なし）" });
+    g.append(...rest.map((w) => el("option", w, { value: w })));
+    groups.push(g);
+  }
+  select.replaceChildren(...groups);
+  if ([...select.options].some((o) => o.value === current)) select.value = current;
+}
+
 const speakers = () => [...new Set(samples.map((s) => s.speakerId))].sort();
 const message = (text) => { $("msg").textContent = text; };
 
 function render() {
-  options($("word"), words);
+  wordSelect();
   options($("dialect"), DIALECTS);
   const who = speakers();
   options($("testSpeaker"), who);
@@ -101,7 +107,7 @@ function render() {
     const actions = el("div", undefined, { className: "row" });
     if (s.video) actions.append(el("button", "見る", { onclick: () => play(s) }));
     actions.append(el("button", "消す", {
-      onclick: async () => { await store("readwrite", (o) => o.delete(s.uid)); $("replay").hidden = true; await reload(); },
+      onclick: async () => { await forget([s]); $("replay").hidden = true; await reload(); },
     }));
     return row([`${s.word}（${s.speakerId}・${dialectOf(s)}）`, actions]);
   }));
@@ -325,6 +331,7 @@ async function saveSample({ form, frames, width, height }, videoBlob) {
     date: new Date().toLocaleDateString("sv-SE"), createdAt: Date.now(),
     width, height, frames, video: videoBlob,
   };
+  sample.fileName = videoBlob ? videoName(sample) : "";
   try {
     await store("readwrite", (o) => o.put(sample));
   } catch (error) {
@@ -332,6 +339,7 @@ async function saveSample({ form, frames, width, height }, videoBlob) {
     message("保存できませんでした。空き容量を確かめてください。");
     return;
   }
+  await mirror([sample]);
   await reload();
   const count = samples.filter((s) => s.word === form.word && s.speakerId === form.speakerId).length;
   $("result").textContent = `${form.word}：${count}本目を保存`;
@@ -398,8 +406,6 @@ $("runCheck").onclick = () => {
 };
 
 // ---- 書き出し・読み込み・削除 ----
-const fileName = (s) => `${s.speakerId}_${s.uid.slice(0, 8)}.${s.video?.type.includes("mp4") ? "mp4" : "webm"}`;
-
 function landmarksJson() {
   return JSON.stringify({
     version: 1,
@@ -431,25 +437,14 @@ $("exportFolder").onclick = async () => {
       await out.write(data);
       await out.close();
     };
-    for (const s of samples) if (s.video) await write(videos, fileName(s), s.video);
-    await write(dir, "data.csv", toCsv(samples.map((s) => ({ ...s, fileName: s.video ? fileName(s) : "" }))));
+    for (const s of samples) if (s.video) await write(videos, videoName(s), s.video);
+    await write(dir, "data.csv", toCsv(samples.map((s) => ({ ...s, fileName: s.video ? videoName(s) : "" }))));
     await write(dir, "landmarks.json", landmarksJson());
     message(`書き出しました：shuwa-data-${stamp}`);
   } catch (error) {
     if (error.name !== "AbortError") { console.error(error); message("書き出せませんでした。"); }
   }
 };
-
-function validSample(s) {
-  const points = (list, n) => Array.isArray(list) && list.length === n && list.every((p) => Array.isArray(p) && p.every(Number.isFinite));
-  return s && typeof s.uid === "string" && typeof s.word === "string" && s.word.length <= 30
-    && ID_PATTERN.test(s.speakerId) && ID_PATTERN.test(s.consentId)
-    && typeof s.signType === "string" && typeof s.date === "string" && Array.isArray(s.frames)
-    && (s.dialect === undefined || DIALECTS.includes(s.dialect))
-    && (s.dialectNote === undefined || (typeof s.dialectNote === "string" && s.dialectNote.length <= 30))
-    && s.frames.every((f) => Number.isFinite(f.t) && Array.isArray(f.hands) && f.hands.every((h) => points(h, 21))
-      && (f.pose === null || points(f.pose, 33)));
-}
 
 $("importJson").onchange = async (event) => {
   const file = event.target.files[0];
@@ -459,7 +454,9 @@ $("importJson").onchange = async (event) => {
     const incoming = data.samples.filter(validSample);
     const have = new Set(samples.map((s) => s.uid));
     const fresh = incoming.filter((s) => !have.has(s.uid));
-    await store("readwrite", (o) => { for (const s of fresh) o.put({ ...s, video: null }); });
+    const added = fresh.map((s) => ({ ...s, video: null, fileName: "" }));
+    await store("readwrite", (o) => { for (const s of added) o.put(s); });
+    await mirror(added);
     await reload();
     message(`${fresh.length}本を読み込みました。`);
   } catch (error) {
@@ -474,10 +471,98 @@ $("delete").onclick = async () => {
   if (!who) return;
   const mine = samples.filter((s) => s.speakerId === who);
   if (!confirm(`${who} の録画 ${mine.length}本を消します。元に戻せません。`)) return;
-  await store("readwrite", (o) => { for (const s of mine) o.delete(s.uid); });
+  await forget(mine);
   $("replay").hidden = true;
   await reload();
   message(`${who} のデータを消しました。`);
 };
 
+// ---- 保存フォルダ ----
+async function mirror(list) {
+  if (!folder) return;
+  try { for (const s of list) await writeSample(folder, s); }
+  catch (error) {
+    console.error(error);
+    folderUi("error");
+    message("フォルダに保存できませんでした。ブラウザの中には保存してあります。");
+  }
+}
+
+async function forget(list) {
+  await store("readwrite", (o) => { for (const s of list) o.delete(s.uid); });
+  const gone = list.map((s) => ({ uid: s.uid, fileName: s.fileName || (s.video ? videoName(s) : "") }));
+  if (folder) {
+    try { for (const g of gone) await deleteFromFolder(folder, g); return; } catch (error) { console.error(error); }
+  }
+  if (await getMeta(db, "folder")) {   // フォルダにつながっていないときは、つながったときに消す
+    const pending = (await getMeta(db, "tombstones")) ?? [];
+    await setMeta(db, "tombstones", [...pending, ...gone]);
+  }
+}
+
+function folderUi(state, name = "", detail = "") {
+  const text = $("folderText"), btn = $("folderBtn");
+  $("folderBar").dataset.state = state;
+  btn.hidden = true;
+  const set = (t, label, run) => { text.textContent = t; if (label) { btn.textContent = label; btn.onclick = run; btn.hidden = false; } };
+  if (state === "unsupported") set("保存フォルダはGoogle Chromeで使えます。いまは、このブラウザの中にだけ保存されます。");
+  else if (state === "none") set("保存フォルダが未設定です。選ぶと、データがそこに残り、次に開いたときも読み取れます。", "保存フォルダを選ぶ", chooseFolder);
+  else if (state === "ask") set(`前回の保存フォルダ「${name}」を読み込みます。`, "読み込む", reopenFolder);
+  else if (state === "ok") set(`保存先：フォルダ「${name}」${detail}`);
+  else set("保存フォルダを開けませんでした。移動や削除をしていないか確かめてください。", "保存フォルダを選び直す", chooseFolder);
+}
+
+async function connect(handle) {
+  try {
+    const r = await syncFolder(db, handle);
+    folder = handle;
+    await reload();
+    const parts = [];
+    if (r.fromFolder) parts.push(`フォルダから${r.fromFolder}本を読み込みました`);
+    if (r.toFolder) parts.push(`ブラウザのデータ${r.toFolder}本をフォルダに保存しました`);
+    if (r.skipped) parts.push(`${r.skipped}件は読めませんでした`);
+    folderUi("ok", handle.name, parts.length ? `。${parts.join("。")}。` : `（${samples.length}本）`);
+  } catch (error) {
+    console.error(error);
+    folder = null;
+    folderUi("error");
+  }
+}
+
+async function chooseFolder() {
+  try {
+    const handle = await pickFolder();
+    await setMeta(db, "folder", handle);
+    await connect(handle);
+  } catch (error) {
+    if (error.name !== "AbortError") { console.error(error); folderUi("error"); }
+  }
+}
+
+async function reopenFolder() {
+  try {
+    const handle = await getMeta(db, "folder");
+    if (handle && await folderPermission(handle, true)) await connect(handle);
+  } catch (error) { console.error(error); folderUi("error"); }
+}
+
+async function initFolder() {
+  navigator.storage?.persist?.().catch(() => {});
+  if (!folderSupported()) { folderUi("unsupported"); return; }
+  let handle = null;
+  try { handle = await getMeta(db, "folder"); } catch { /* 読めなければ未設定として扱う */ }
+  if (!handle) { folderUi("none"); return; }
+  try {
+    if (await folderPermission(handle, false)) await connect(handle);
+    else folderUi("ask", handle.name);
+  } catch (error) { console.error(error); folderUi("error"); }
+}
+$("folderChange").onclick = chooseFolder;
+
+fetch("../data/words.json").then((r) => (r.ok ? r.json() : [])).then((d) => {
+  listWords = [...new Set(d.map((x) => x.word))];
+  render();
+}).catch(() => { /* 単語リストがない場所（手元の確認用）では、言葉の候補が出ないだけ */ });
+
 await reload();
+await initFolder();
