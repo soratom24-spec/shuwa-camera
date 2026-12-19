@@ -8,14 +8,26 @@
 <h1>手話データ集め</h1>
 <p class="sub">手話をカメラで読み取る仕組みの試作です。道具とリストを、ここから開けます。</p>
 <div class="stats">
-<div class="stat"><b>317</b><span class="tag">単語</span></div>
-<div class="stat"><b>86</b><span class="tag">指文字</span></div>
-<div class="stat"><b>5</b><span class="tag">まず試す言葉</span></div>
+<div class="stat"><b id="nUsers">–</b><span class="tag">ユーザー数</span></div>
+<div class="stat"><b id="nKinds">–</b><span class="tag">登録された単語の種類数</span></div>
+<div class="stat"><b id="nTotal">–</b><span class="tag">登録された単語本数</span></div>
 </div>
+<p class="sub" style="margin-top:4px">このブラウザの中にある登録の数です（指文字も含みます）。保存フォルダをつないでいるときは、手話カメラを一度開くと、フォルダの分も入ります。</p>
 <div class="cards">
 <a class="card g-green" href="camera/"><div><h2>手話カメラ</h2><p>手話を録って登録し、読み取れるかを確かめます。方言ごとの登録もできます。Google Chromeで開いてください。</p></div><span class="go">開く →</span></a>
 <a class="card" href="words.html"><div><h2>単語リスト</h2><p>手話検定5級相当の317語。検索と、分類での絞り込みができます。</p></div><span class="go">開く →</span></a>
 <a class="card g-orange" href="yubimoji.html"><div><h2>指文字リスト</h2><p>五十音・濁音・半濁音・拗音・つづり練習の86項目。</p></div><span class="go">開く →</span></a>
 </div>
 <p class="note">リストは暫定版です。手話の表し方は、ろう者に確認して直していきます。</p>
-</main></div></body></html>
+</main></div>
+<script type="module">
+import { openDb, allSamples, getUsers } from "./camera/store.js?v=008093fd";
+try {
+  const db = await openDb();
+  const samples = await allSamples(db);
+  const users = new Set([...(await getUsers(db)).map((u) => u.speakerId), ...samples.map((s) => s.speakerId)]);
+  document.getElementById("nUsers").textContent = users.size;
+  document.getElementById("nKinds").textContent = new Set(samples.map((s) => s.word)).size;
+  document.getElementById("nTotal").textContent = samples.length;
+} catch (e) { console.error(e); for (const id of ["nUsers", "nKinds", "nTotal"]) document.getElementById(id).textContent = "0"; }
+</script></body></html>

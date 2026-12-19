@@ -13,7 +13,7 @@
 <div id="groups"></div>
 </main></div>
 <script type="module">
-import { openDb, allSamples } from "./camera/store.js";
+import { openDb, allSamples } from "./camera/store.js?v=008093fd";
 const PREFIX = "指文字・";
 const mk = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
 const info = new Map();   // 文字 -> 本数
