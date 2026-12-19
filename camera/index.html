@@ -52,6 +52,7 @@
   .folder { display:flex; gap:10px; align-items:center; background:var(--soft); border-radius:22px; padding:10px 16px; font-size:13px; margin-bottom:12px; }
   .folder[data-state=none], .folder[data-state=ask], .folder[data-state=error] { background:var(--lime); }
   .folder span { flex:1; }
+  .folder:has(#folderText:empty) { display:none; }
   .folder button { flex:none; background:var(--dark); color:#fff; padding:5px 16px; font-size:13px; box-shadow:none; }
   [hidden] { display:none !important; }
   video#replay { width:100%; border-radius:22px; margin-top:10px; }
