@@ -49,9 +49,27 @@
   th { color:var(--sub); font-weight:400; font-size:12px; }
   tr:last-child td { border-bottom:0; }
   #msg { color:var(--warn); min-height:1.6em; font-size:14px; margin:8px 6px 0; }
-  .speaker { background:var(--white); border-radius:24px; padding:6px 18px 16px; margin-top:12px; }
-  .speaker select, .speaker input[type=text] { background:var(--bg); box-shadow:none; }
-  .who { margin:2px 4px 8px; padding:8px 16px; background:var(--soft); border-radius:18px; font-size:13px; }
+  .login { max-width:760px; margin:10px auto 40px; padding:0 20px; }
+  .login h2 { margin:4px 4px 0; font-size:26px; }
+  .users { display:grid; grid-template-columns:repeat(auto-fill,minmax(210px,1fr)); gap:12px; margin:16px 0; }
+  .user { position:relative; text-align:left; background:var(--white); border-radius:26px; padding:16px 18px 40px; box-shadow:none; min-height:120px; }
+  .user:hover { box-shadow:0 0 0 3px var(--lime); background:var(--white); }
+  .user b { display:block; font-size:20px; line-height:1.4; }
+  .user small { display:block; color:var(--sub); font-size:12px; }
+  .user em { position:absolute; right:14px; top:14px; font-style:normal; font-size:12px; background:var(--lime); color:#2b3300; border-radius:999px; padding:0 10px; }
+  .user .mini { position:absolute; right:12px; bottom:10px; font-size:11px; padding:2px 10px; background:var(--soft); box-shadow:none; color:var(--sub); }
+  .newuser { background:var(--white); border-radius:26px; padding:8px 18px 18px; margin:12px 0; }
+  .newuser select, .newuser input[type=text] { background:var(--bg); box-shadow:none; }
+  .ghost { background:var(--soft); box-shadow:none; }
+  .ghost.wide { width:100%; height:48px; }
+  .row2 { display:flex; gap:10px; margin-top:14px; flex-wrap:wrap; }
+  .row2 button { flex:1; height:50px; background:var(--dark); color:#fff; box-shadow:none; }
+  .row2 button#goGuest { background:var(--soft); color:var(--text); }
+  .err { color:var(--warn); min-height:1.6em; font-size:14px; margin:8px 6px 0; }
+  .who { display:flex; gap:10px; align-items:center; margin:0 0 12px; padding:6px 8px 6px 16px; background:var(--soft); border-radius:999px; font-size:13px; }
+  .who span { flex:1; }
+  .who button { flex:none; padding:4px 14px; font-size:12px; box-shadow:none; }
+  .top { max-width:1320px; margin:0 auto; padding:6px 28px 0; }
   .folder { display:flex; gap:10px; align-items:center; background:var(--soft); border-radius:22px; padding:10px 16px; font-size:13px; margin-bottom:12px; }
   .folder[data-state=none], .folder[data-state=ask], .folder[data-state=error] { background:var(--lime); }
   .folder span { flex:1; }
@@ -67,27 +85,41 @@
   <h1>手話カメラ（試作）</h1><a href="../">← ホーム</a>
   <span>区切った単語だけを読みます。表情はまだ読んでいません。映像はこのパソコンの外に送りません。</span>
 </header>
-<main>
+<div class="top"><div id="folderBar" class="folder"><span id="folderText"></span><button id="folderBtn" hidden></button></div></div>
+
+<section id="loginView" class="login">
+  <div class="card">
+    <h2>ユーザーを選んでください</h2>
+    <p class="sub">ユーザーごとに、録画と読み取りのデータが分かれます。名前はこのパソコンの中（保存フォルダの users.json）にだけ残り、録画データ・書き出し・CSVには入りません。ニックネームでもかまいません。</p>
+    <div id="userList" class="users"></div>
+    <div id="userNew" class="newuser" hidden>
+      <label for="newName">名前（20文字まで）</label>
+      <input id="newName" type="text" maxlength="20" autocomplete="off">
+      <div class="row">
+        <div style="flex:1"><label for="newSpeaker">話者ID（半角の英数字）</label><input id="newSpeaker" type="text" maxlength="12"></div>
+        <div style="flex:1"><label for="newConsent">同意ID</label><input id="newConsent" type="text" maxlength="12"></div>
+      </div>
+      <label for="newSignType">手話の種類</label>
+      <select id="newSignType"><option>日本手話</option><option>日本語対応手話・中間型</option><option>分からない</option></select>
+      <div class="check"><input id="newAgreed" type="checkbox"><label for="newAgreed" style="margin:0;color:var(--text)">この人から、録画してAIの学習に使う同意をもらった</label></div>
+      <div class="row"><button id="userDecide" class="primary">登録して始める</button><button id="userCancel" class="ghost">やめる</button></div>
+    </div>
+    <button id="userAdd" class="ghost wide">＋ 新しいユーザーを登録する</button>
+    <div class="row2">
+      <button id="goCheck">確かめる</button>
+      <button id="goGuest">ログインせず、読み取りだけ使う</button>
+    </div>
+    <p id="loginMsg" class="err" role="alert"></p>
+  </div>
+</section>
+
+<main id="appView" hidden>
   <section class="card">
     <div id="stage">
       <video id="video" playsinline muted></video>
       <canvas id="points"></canvas>
       <div id="overlay" aria-live="polite"></div>
       <div id="badge" hidden>記録中</div>
-    </div>
-    <div id="speakerBox" class="speaker">
-      <label for="speakerPick">話者（先に選ぶか、新しく登録してから始めます）</label>
-      <select id="speakerPick"></select>
-      <div id="speakerNew" hidden>
-        <div class="row">
-          <div style="flex:1"><label for="newSpeaker">話者ID（名前は入れない）</label><input id="newSpeaker" type="text" maxlength="12"></div>
-          <div style="flex:1"><label for="newConsent">同意ID</label><input id="newConsent" type="text" maxlength="12"></div>
-        </div>
-        <label for="newSignType">手話の種類</label>
-        <select id="newSignType"><option>日本手話</option><option>日本語対応手話・中間型</option><option>分からない</option></select>
-        <div class="check"><input id="newAgreed" type="checkbox"><label for="newAgreed" style="margin:0;color:var(--text)">この人から、録画してAIの学習に使う同意をもらった</label></div>
-        <button id="speakerDecide" class="primary">この人で決める</button>
-      </div>
     </div>
     <p id="status" class="sub">カメラは止まっています。</p>
     <button id="start" class="primary">カメラを始める</button>
@@ -97,7 +129,7 @@
   </section>
 
   <section class="card">
-    <div id="folderBar" class="folder"><span id="folderText"></span><button id="folderBtn" hidden></button></div>
+    <div id="userBar" class="who"><span id="whoNow"></span><button id="toLogin">ユーザーを変える</button></div>
     <nav role="tablist">
       <button role="tab" data-tab="read" aria-selected="true">読み取る</button>
       <button role="tab" data-tab="record" aria-selected="false">登録する</button>
@@ -120,7 +152,6 @@
         <input id="newWord" type="text" placeholder="言葉を足す" maxlength="30">
         <button id="addWord" style="white-space:nowrap">追加</button>
       </div>
-      <p id="whoNow" class="who"></p>
       <div class="row">
         <div style="flex:1"><label for="dialect">方言（この表し方をする地域）</label><select id="dialect"></select></div>
         <div style="flex:1"><label for="dialectNote">方言のメモ（任意・例：大阪の表し方）</label><input id="dialectNote" type="text" maxlength="30" placeholder="地域名は市区町村まで"></div>

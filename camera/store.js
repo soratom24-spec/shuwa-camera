@@ -37,6 +37,31 @@ export const deleteSamples = (db, uids) => tx(db, "samples", "readwrite", (s) =>
 export const getMeta = (db, key) => tx(db, "meta", "readonly", (s) => s.get(key));
 export const setMeta = (db, key, value) => tx(db, "meta", "readwrite", (s) => s.put(value, key));
 
+// ---- ユーザー（名前と話者IDの対応）----
+// 名前は、ブラウザの中と保存フォルダの users.json にだけ残す。録画データ・書き出し・CSVには入れない。
+export const validUser = (u) => !!u && ID_PATTERN.test(u.speakerId) && ID_PATTERN.test(u.consentId)
+  && typeof u.name === "string" && u.name.length >= 1 && u.name.length <= 20 && typeof u.signType === "string";
+export const getUsers = async (db) => ((await getMeta(db, "users")) ?? []).filter(validUser);
+export const saveUsers = (db, list) => setMeta(db, "users", list);
+
+export function mergeUsers(a, b) {
+  const by = new Map();
+  for (const u of [...a, ...b]) {
+    const old = by.get(u.speakerId);
+    if (!old || (u.updatedAt ?? 0) >= (old.updatedAt ?? 0)) by.set(u.speakerId, u);
+  }
+  return [...by.values()].sort((x, y) => x.speakerId.localeCompare(y.speakerId));
+}
+
+export async function readUsers(root) {
+  try {
+    const list = JSON.parse(await (await (await root.getFileHandle("users.json")).getFile()).text());
+    return Array.isArray(list) ? list.filter(validUser) : [];
+  } catch { return []; }
+}
+
+export const writeUsers = (root, list) => writeFile(root, "users.json", JSON.stringify(list));
+
 // ---- 1本分の形の確認 ----
 export function validSample(s) {
   const points = (list, n) => Array.isArray(list) && list.length === n && list.every((p) => Array.isArray(p) && p.every(Number.isFinite));
@@ -125,5 +150,12 @@ export async function syncFolder(db, root) {
   if (toLocal.length) await putSamples(db, toLocal);
   const toFolder = local.filter((s) => !haveFolder.has(s.uid));
   for (const s of toFolder) await writeSample(root, s);
-  return { fromFolder: toLocal.length, toFolder: toFolder.length, skipped };
+
+  // ユーザー（名前）もそろえる。つながっていないときに消したユーザーは、ここで消す。
+  const removed = (await getMeta(db, "deletedUsers")) ?? [];
+  const users = mergeUsers(await getUsers(db), await readUsers(root)).filter((u) => !removed.includes(u.speakerId));
+  await saveUsers(db, users);
+  await writeUsers(root, users);
+  if (removed.length) await setMeta(db, "deletedUsers", []);
+  return { fromFolder: toLocal.length, toFolder: toFolder.length, skipped, users: users.length };
 }

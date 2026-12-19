@@ -1,5 +1,5 @@
 import { frameFeatures, toSequence, classify, calibrate, evaluate, toCsv, DIALECTS, dialectOf } from "./core.js";
-import { openDb, tx, getMeta, setMeta, validSample, videoName, folderSupported, pickFolder, folderPermission, syncFolder, writeSample, deleteFromFolder } from "./store.js";
+import { openDb, tx, getMeta, setMeta, validSample, videoName, folderSupported, pickFolder, folderPermission, syncFolder, writeSample, deleteFromFolder, getUsers, saveUsers, writeUsers } from "./store.js";
 
 const MEDIAPIPE = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.4.0";
 const MODELS = "https://storage.googleapis.com/mediapipe-models";
@@ -21,14 +21,16 @@ let waitHandsDown = false;
 let countdown = false;
 let folder = null;          // つながっている保存フォルダ
 let listWords = [];         // 単語リストの言葉
-let current = null;         // いまの話者 { speakerId, consentId, signType }。読み取りだけのときは null
-let pick = localStorage.getItem("shuwa-speaker-last") || "";   // 話者の選択（s:ID／new／read）
+let current = null;         // ログイン中のユーザー { speakerId, name, consentId, signType }。ログインなしのときは null
+let guest = false;          // ログインせずに使っている（読み取り・確かめるだけ）
+let users = [];             // 登録ずみのユーザー（名前つき）
 
 // ---- 保存（ブラウザの中＋保存フォルダ） ----
 const db = await openDb();
 const store = (mode, run) => tx(db, "samples", mode, run);
 
 async function reload() {
+  users = await getUsers(db);
   const all = await store("readonly", (s) => s.getAll());
   samples = all.map((s) => ({ ...s, seq: toSequence(s.frames) })).filter((s) => s.seq)
     .sort((a, b) => a.createdAt - b.createdAt);
@@ -69,71 +71,134 @@ function options(select, values) {
   if (values.includes(current)) select.value = current;
 }
 
-// ---- 話者（始める前に選ぶ・登録する） ----
-const loadProfiles = () => {
-  try { const p = JSON.parse(localStorage.getItem("shuwa-speakers")); return Array.isArray(p) ? p.filter((x) => x && ID_PATTERN.test(x.speakerId) && ID_PATTERN.test(x.consentId)) : []; }
-  catch { return []; }
-};
-const saveProfiles = (list) => localStorage.setItem("shuwa-speakers", JSON.stringify(list));
+// ---- ユーザー（ログイン） ----
+const nameOf = (id) => users.find((u) => u.speakerId === id)?.name ?? id;
 
-// 録画のデータから分かる人と、登録だけして録っていない人を合わせる
-function allProfiles() {
-  const by = new Map(loadProfiles().map((p) => [p.speakerId, { ...p, n: 0 }]));
+// 登録したユーザーと、録画のデータだけで分かる人（名前はまだない）を合わせる
+function allUsers() {
+  const by = new Map(users.map((u) => [u.speakerId, { ...u, n: 0 }]));
   for (const s of samples) {
-    const p = by.get(s.speakerId) ?? { speakerId: s.speakerId, n: 0 };
-    p.consentId = s.consentId; p.signType = s.signType; p.n++;
-    by.set(s.speakerId, p);
+    const u = by.get(s.speakerId) ?? { speakerId: s.speakerId, name: s.speakerId, derived: true, n: 0 };
+    if (u.derived) { u.consentId = s.consentId; u.signType = s.signType; }
+    u.n++;
+    by.set(s.speakerId, u);
   }
-  return [...by.values()].sort((a, b) => a.speakerId.localeCompare(b.speakerId));
+  return [...by.values()].sort((x, y) => x.speakerId.localeCompare(y.speakerId));
 }
 
-function nextIds(profiles) {
-  const used = new Set(profiles.flatMap((p) => [p.speakerId, p.consentId]));
-  for (let n = profiles.length + 1; ; n++) {
+async function persistUsers(list) {
+  users = list;
+  await saveUsers(db, list);
+  if (folder) { try { await writeUsers(folder, list); } catch (error) { console.error(error); } }
+}
+
+async function dropUser(id) {
+  await persistUsers(users.filter((u) => u.speakerId !== id));
+  if (!folder && await getMeta(db, "folder")) {    // フォルダにつながっていないときは、つながったときに消す
+    await setMeta(db, "deletedUsers", [...((await getMeta(db, "deletedUsers")) ?? []), id]);
+  }
+}
+
+function nextIds(list) {
+  const used = new Set(list.flatMap((p) => [p.speakerId, p.consentId]));
+  for (let n = list.length + 1; ; n++) {
     const num = String(n).padStart(2, "0");
     if (!used.has(`S${num}`) && !used.has(`C${num}`)) return [`S${num}`, `C${num}`];
   }
 }
 
-function renderSpeakers() {
-  const profiles = allProfiles();
-  const select = $("speakerPick");
-  const values = [...profiles.map((p) => `s:${p.speakerId}`), "new", "read"];
-  if (!values.includes(pick)) pick = profiles.length ? values[0] : "new";
-  select.replaceChildren(
-    ...profiles.map((p) => el("option", `${p.speakerId}（同意ID ${p.consentId}・${p.signType}・${p.n}本）`, { value: `s:${p.speakerId}` })),
-    el("option", "＋新しい人を登録する", { value: "new" }),
-    el("option", "登録せず、読み取りだけ使う", { value: "read" }),
-  );
-  select.value = pick;
-  const p = pick.startsWith("s:") ? profiles.find((x) => x.speakerId === pick.slice(2)) : null;
-  current = p ? { speakerId: p.speakerId, consentId: p.consentId, signType: p.signType } : null;
-  $("speakerNew").hidden = pick !== "new";
-  if (pick === "new" && !$("newSpeaker").value) [$("newSpeaker").value, $("newConsent").value] = nextIds(profiles);
-  $("whoNow").textContent = current ? `いまの話者：${current.speakerId}（同意ID ${current.consentId}・${current.signType}）。変えるときは、左の「話者」で選びます。`
-    : pick === "read" ? "読み取りだけのモードです。録るには、左の「話者」で人を選んでください。" : "話者がまだ決まっていません。左の「話者」で決めてください。";
+function renderUsers() {
+  const list = allUsers();
+  const last = localStorage.getItem("shuwa-speaker-last");
+  $("userList").replaceChildren(...list.map((u) => {
+    const card = el("button", undefined, { className: "user", onclick: () => login(u) });
+    card.append(el("b", u.name), el("small", `${u.speakerId}・同意ID ${u.consentId}`), el("small", u.signType), el("em", `${u.n}本`));
+    if (u.speakerId === last) card.style.boxShadow = "0 0 0 2px var(--lime) inset";
+    card.append(el("button", "名前を変える", { className: "mini", onclick: (e) => { e.stopPropagation(); rename(u); } }));
+    return card;
+  }));
+  if (!list.length) $("userList").replaceChildren(el("p", "まだユーザーがいません。下から登録してください。", { className: "sub", style: "grid-column:1/-1" }));
+  $("whoNow").textContent = current ? `ログイン中：${current.name}（${current.speakerId}・同意ID ${current.consentId}）`
+    : "ログインなし（読み取り・確かめるだけ。録るにはログインしてください）";
+  $("toLogin").textContent = current ? "ユーザーを変える" : "ログインする";
 }
 
-$("speakerPick").onchange = () => {
-  pick = $("speakerPick").value;
-  if (pick.startsWith("s:")) localStorage.setItem("shuwa-speaker-last", pick);
-  message("");
-  renderSpeakers();
+async function rename(u) {
+  const name = (prompt("新しい名前（20文字まで）", u.name) ?? "").trim().slice(0, 20);
+  if (!name) return;
+  const next = { speakerId: u.speakerId, consentId: u.consentId, signType: u.signType, name, updatedAt: Date.now() };
+  await persistUsers([...users.filter((x) => x.speakerId !== u.speakerId), next]);
+  render();
+}
+
+async function login(u) {
+  if (u.derived || !users.some((x) => x.speakerId === u.speakerId)) {   // 録画から分かった人は、登録に加える
+    await persistUsers([...users, { speakerId: u.speakerId, consentId: u.consentId, signType: u.signType, name: u.name, updatedAt: Date.now() }]);
+  }
+  current = { speakerId: u.speakerId, name: u.name, consentId: u.consentId, signType: u.signType };
+  guest = false;
+  localStorage.setItem("shuwa-speaker-last", u.speakerId);
+  $("loginMsg").textContent = "";
+  location.hash = "app";
+  route();
+}
+
+function openNewUser(open) {
+  $("userNew").hidden = !open;
+  $("userAdd").hidden = open;
+  if (open) {
+    [$("newSpeaker").value, $("newConsent").value] = nextIds(allUsers());
+    $("newName").focus();
+  }
+}
+$("userAdd").onclick = () => openNewUser(true);
+$("userCancel").onclick = () => { openNewUser(false); $("loginMsg").textContent = ""; };
+
+$("userDecide").onclick = async () => {
+  const fail = (t) => { $("loginMsg").textContent = t; };
+  const name = $("newName").value.trim(), id = $("newSpeaker").value.trim(), consent = $("newConsent").value.trim();
+  if (!name) return fail("名前を入れてください（ニックネームでもかまいません）。");
+  if (!ID_PATTERN.test(id)) return fail("話者IDを半角の英数字で入れてください（例：S01）。");
+  if (!ID_PATTERN.test(consent)) return fail("同意IDを半角の英数字で入れてください（例：C01）。");
+  if (!$("newAgreed").checked) return fail("同意をもらってから、チェックを入れてください。");
+  if (allUsers().some((u) => u.speakerId === id)) return fail("その話者IDは使われています。ほかのIDにしてください。");
+  const user = { speakerId: id, consentId: consent, signType: $("newSignType").value, name, updatedAt: Date.now() };
+  await persistUsers([...users, user]);
+  $("newName").value = ""; $("newAgreed").checked = false;
+  openNewUser(false);
+  await login(user);
 };
 
-$("speakerDecide").onclick = () => {
-  const id = $("newSpeaker").value.trim(), consent = $("newConsent").value.trim();
-  if (!ID_PATTERN.test(id)) return message("話者IDを半角の英数字で入れてください（例：S01）。");
-  if (!ID_PATTERN.test(consent)) return message("同意IDを半角の英数字で入れてください（例：C01）。");
-  if (!$("newAgreed").checked) return message("同意をもらってから、チェックを入れてください。");
-  if (allProfiles().some((p) => p.speakerId === id)) return message("その話者IDは使われています。登録ずみの人から選んでください。");
-  saveProfiles([...loadProfiles(), { speakerId: id, consentId: consent, signType: $("newSignType").value }]);
-  $("newSpeaker").value = ""; $("newConsent").value = ""; $("newAgreed").checked = false;
-  pick = `s:${id}`;
-  localStorage.setItem("shuwa-speaker-last", pick);
-  message("");
-  renderSpeakers();
-};
+// ---- 画面の切り替え（ログイン画面 ⇄ 読み取る・登録する…） ----
+function selectTab(name) { document.querySelector(`[data-tab=${name}]`).click(); }
+
+function showLogin() {
+  cancelCapture();
+  current = null; guest = false;
+  $("loginView").hidden = false;
+  $("appView").hidden = true;
+  $("loginMsg").textContent = "";
+  render();
+}
+
+function showApp(tabName) {
+  $("loginView").hidden = true;
+  $("appView").hidden = false;
+  renderUsers();
+  if (tabName) selectTab(tabName);
+}
+
+function route() {
+  const h = location.hash.slice(1);
+  if (h === "app" && current) showApp("read");
+  else if (h === "check") { guest = true; showApp("check"); }
+  else if (h === "guest") { guest = true; showApp("read"); }
+  else showLogin();
+}
+window.addEventListener("hashchange", route);
+$("toLogin").onclick = () => { location.hash = "login"; route(); };
+$("goCheck").onclick = () => { location.hash = "check"; route(); };
+$("goGuest").onclick = () => { location.hash = "guest"; route(); };
 
 function wordSelect() {
   const select = $("word"), current = select.value;
@@ -156,13 +221,14 @@ const message = (text) => { $("msg").textContent = text; };
 
 function render() {
   wordSelect();
-  renderSpeakers();
+  renderUsers();
   options($("dialect"), DIALECTS);
   const who = speakers();
   options($("testSpeaker"), who);
   options($("delSpeaker"), who);
+  for (const o of $("delSpeaker").options) o.textContent = `${nameOf(o.value)}（${o.value}）`;
 
-  $("countHead").replaceChildren(row(["言葉", ...who, "計", "方言別"], "th"));
+  $("countHead").replaceChildren(row(["言葉", ...who.map(nameOf), "計", "方言別"], "th"));
   $("counts").replaceChildren(...words.map((w) => {
     const mine = samples.filter((s) => s.word === w);
     const byDialect = new Map();
@@ -178,7 +244,7 @@ function render() {
     actions.append(el("button", "消す", {
       onclick: async () => { await forget([s]); $("replay").hidden = true; await reload(); },
     }));
-    return row([`${s.word}（${s.speakerId}・${dialectOf(s)}）`, actions]);
+    return row([`${s.word}（${nameOf(s.speakerId)}・${dialectOf(s)}）`, actions]);
   }));
 }
 
@@ -222,7 +288,6 @@ async function createDetectors() {
 }
 
 $("start").onclick = async () => {
-  if (pick === "new") { message("「この人で決める」を押してから、始めてください。"); return; }
   $("start").disabled = true;
   message("");
   try {
@@ -364,7 +429,7 @@ function stopRecorder({ recorder, chunks }) {
 
 function recordForm() {
   if (!detectors) return "先に「カメラを始める」を押してください。";
-  if (!current) return "録るには、左の「話者」で、登録ずみの人を選ぶか、新しい人を登録してください。";
+  if (!current) return "録るには、ログインが必要です。右上の「ログインする」から、ユーザーを選んでください。";
   return {
     word: $("word").value,
     speakerId: current.speakerId,
@@ -539,8 +604,8 @@ $("delete").onclick = async () => {
   const mine = samples.filter((s) => s.speakerId === who);
   if (!confirm(`${who} の録画 ${mine.length}本を消します。元に戻せません。`)) return;
   await forget(mine);
-  saveProfiles(loadProfiles().filter((p) => p.speakerId !== who));
-  if (pick === `s:${who}`) pick = "";
+  await dropUser(who);
+  if (current?.speakerId === who) current = null;
   $("replay").hidden = true;
   await reload();
   message(`${who} のデータを消しました。`);
@@ -634,4 +699,5 @@ fetch("../data/words.json").then((r) => (r.ok ? r.json() : [])).then((d) => {
 }).catch(() => { /* 単語リストがない場所（手元の確認用）では、言葉の候補が出ないだけ */ });
 
 await reload();
+route();
 await initFolder();
