@@ -5,7 +5,7 @@ HEAD = '''<!doctype html>
 <title>{title}</title><link rel="icon" href="data:,">
 <meta name="description" content="手話をカメラで読み取る仕組みの試作。手話カメラ、単語リスト、指文字リスト。">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=BIZ+UDPGothic:wght@400;700&family=Doto:wght@700&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=BIZ+UDPGothic:wght@400;700&display=swap">
 <link rel="stylesheet" href="site.css"></head><body><div class="shell">'''
 ICON = {
  "home": '<svg viewBox="0 0 24 24"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>',

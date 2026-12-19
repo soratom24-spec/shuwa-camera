@@ -20,7 +20,7 @@ h3 span { font-size:12px; font-weight:400; color:var(--sub); background:var(--wh
 .sub { color:var(--sub); font-size:14px; margin:0; }
 .stats { display:flex; gap:44px; flex-wrap:wrap; margin:26px 0 8px; }
 .stat { display:flex; align-items:center; gap:12px; }
-.stat b { font:700 64px/1 "Doto","BIZ UDPGothic",monospace; letter-spacing:.02em; }
+.stat b { font:700 64px/1 "BIZ UDPGothic","Hiragino Sans",sans-serif; }
 .stat .tag { margin:0; }
 .cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(280px,1fr)); gap:18px; margin:22px 0; }
 .card { position:relative; display:flex; flex-direction:column; justify-content:space-between; min-height:250px; border-radius:36px; padding:26px 28px; text-decoration:none; color:var(--text); background:var(--card); box-shadow:0 1px 0 rgba(255,255,255,.8) inset; transition:transform .15s; }
