@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- 通信先を読み取り部品の配布元だけに絞る。映像やデータを送る先はない -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; connect-src 'self' https://cdn.jsdelivr.net https://storage.googleapis.com; media-src 'self' blob:; img-src 'self' data: blob:; worker-src 'self' blob:">
+<title>手話カメラ（試作）</title>
+<link rel="icon" href="data:,">
+<style>
+  :root { --bg:#f5f5f3; --card:#fff; --text:#1b1b1a; --sub:#6b6b66; --line:#dcdbd5; --accent:#0f6e56; --warn:#a32d2d; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#161615; --card:#222220; --text:#f0efea; --sub:#a5a49c; --line:#3a3a36; --accent:#4fc3a1; --warn:#f09595; } }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:15px/1.6 -apple-system,"Hiragino Sans",sans-serif; }
+  header { padding:12px 20px; display:flex; gap:12px; align-items:baseline; flex-wrap:wrap; }
+  h1 { font-size:18px; margin:0; }
+  header span, .sub { color:var(--sub); font-size:13px; }
+  main { display:grid; grid-template-columns:minmax(0,3fr) minmax(320px,2fr); gap:16px; padding:0 20px 20px; }
+  @media (max-width:900px) { main { grid-template-columns:1fr; } }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px; }
+  #stage { position:relative; aspect-ratio:16/9; background:#000; border-radius:8px; overflow:hidden; }
+  #stage video, #stage canvas { position:absolute; inset:0; width:100%; height:100%; object-fit:contain; transform:scaleX(-1); }
+  #overlay { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; color:#fff; font-size:72px; text-shadow:0 2px 12px #000; pointer-events:none; }
+  #badge { position:absolute; left:10px; top:10px; background:#a32d2d; color:#fff; padding:2px 10px; border-radius:6px; font-size:13px; }
+  #result { font-size:44px; font-weight:600; min-height:70px; margin:10px 0 0; }
+  nav { display:flex; gap:4px; margin-bottom:12px; }
+  button, select, input[type=text] { font:inherit; color:inherit; background:var(--card); border:1px solid var(--line); border-radius:8px; padding:6px 12px; }
+  button { cursor:pointer; }
+  nav button { flex:1; padding:6px; }
+  nav button[aria-selected=true] { background:var(--accent); border-color:var(--accent); color:var(--card); }
+  .primary { background:var(--accent); border-color:var(--accent); color:var(--card); width:100%; padding:12px; font-weight:600; }
+  label { display:block; margin:8px 0 2px; font-size:13px; color:var(--sub); }
+  select, input[type=text] { width:100%; }
+  .row { display:flex; gap:8px; align-items:center; }
+  .check { display:flex; gap:8px; align-items:flex-start; margin:12px 0; font-size:14px; }
+  table { width:100%; border-collapse:collapse; margin-top:12px; font-size:13px; }
+  th, td { border-bottom:1px solid var(--line); padding:4px 6px; text-align:left; }
+  #msg { color:var(--warn); min-height:1.6em; font-size:14px; margin:6px 0 0; }
+  [hidden] { display:none !important; }
+  video#replay { width:100%; border-radius:8px; margin-top:8px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>手話カメラ（試作）</h1><a href="../" style="font-size:13px;color:var(--accent)">← ホームへ</a>
+  <span>区切った単語だけを読みます。表情はまだ読んでいません。映像はこのパソコンの外に送りません。</span>
+</header>
+<main>
+  <section class="card">
+    <div id="stage">
+      <video id="video" playsinline muted></video>
+      <canvas id="points"></canvas>
+      <div id="overlay" aria-live="polite"></div>
+      <div id="badge" hidden>記録中</div>
+    </div>
+    <p id="status" class="sub">カメラは止まっています。</p>
+    <button id="start" class="primary">カメラを始める</button>
+    <div id="result" aria-live="polite"></div>
+    <div id="reason" class="sub"></div>
+    <p id="msg" role="alert"></p>
+  </section>
+
+  <section class="card">
+    <nav role="tablist">
+      <button role="tab" data-tab="read" aria-selected="true">読み取る</button>
+      <button role="tab" data-tab="record" aria-selected="false">登録する</button>
+      <button role="tab" data-tab="check" aria-selected="false">確かめる</button>
+      <button role="tab" data-tab="data" aria-selected="false">データ</button>
+    </nav>
+
+    <div data-panel="read">
+      <p>手を下ろした状態から手話をして、手を下ろすと結果が出ます。</p>
+      <p class="sub">肩と両手が画面に入る距離で使ってください。</p>
+      <label for="strict">厳しさ（右ほど「分かりません」が増える）</label>
+      <input id="strict" type="range" min="0.6" max="1.6" step="0.1" value="1" style="width:100%">
+      <table><thead><tr><th>時刻</th><th>結果</th></tr></thead><tbody id="history"></tbody></table>
+    </div>
+
+    <div data-panel="record" hidden>
+      <label for="word">言葉</label>
+      <select id="word"></select>
+      <div class="row" style="margin-top:6px">
+        <input id="newWord" type="text" placeholder="言葉を足す" maxlength="30">
+        <button id="addWord" style="white-space:nowrap">追加</button>
+      </div>
+      <div class="row">
+        <div style="flex:1"><label for="speaker">話者ID（名前は入れない）</label><input id="speaker" type="text" placeholder="S01" maxlength="12"></div>
+        <div style="flex:1"><label for="consent">同意ID</label><input id="consent" type="text" placeholder="C01" maxlength="12"></div>
+      </div>
+      <label for="signType">手話の種類</label>
+      <select id="signType"><option>日本手話</option><option>日本語対応手話・中間型</option><option>分からない</option></select>
+      <div class="row">
+        <div style="flex:1"><label for="dialect">方言（この表し方をする地域）</label><select id="dialect"></select></div>
+        <div style="flex:1"><label for="dialectNote">方言のメモ（任意・例：大阪の表し方）</label><input id="dialectNote" type="text" maxlength="30" placeholder="地域名は市区町村まで"></div>
+      </div>
+      <p class="sub">同じ言葉でも地域で表し方が違うときは、方言を変えて、別の表し方として登録してください。</p>
+      <div class="check"><input id="agreed" type="checkbox"><label for="agreed" style="margin:0;color:var(--text)">この人から、録画してAIの学習に使う同意をもらった</label></div>
+      <button id="record" class="primary">録る（スペースキー）</button>
+      <p class="sub">2秒数えたあとに手話をして、手を下ろすと保存します。</p>
+      <table><thead id="countHead"></thead><tbody id="counts"></tbody></table>
+      <table><thead><tr><th>最近の録画</th><th></th></tr></thead><tbody id="recent"></tbody></table>
+      <video id="replay" controls muted hidden></video>
+    </div>
+
+    <div data-panel="check" hidden>
+      <p>テストする人のデータを、<b>ほかの人のデータだけ</b>で読めるかを調べます。合格は8割以上です。</p>
+      <label for="testSpeaker">テストする人</label>
+      <select id="testSpeaker"></select>
+      <button id="runCheck" class="primary" style="margin-top:10px">調べる</button>
+      <div id="checkResult" style="margin-top:12px"></div>
+    </div>
+
+    <div data-panel="data" hidden>
+      <p class="sub">録画はこのブラウザの中にだけ保存されます。消える前に書き出してください。</p>
+      <button id="exportFolder" class="primary">フォルダに書き出す（動画＋表）</button>
+      <p class="sub">videos フォルダ、data.csv、landmarks.json ができます。</p>
+      <button id="exportJson">点のデータだけ保存</button>
+      <label for="importJson">ほかのパソコンの landmarks.json を読み込む</label>
+      <input id="importJson" type="file" accept=".json,application/json">
+      <label for="delSpeaker">同意を取り下げた人のデータを消す</label>
+      <div class="row"><select id="delSpeaker"></select><button id="delete" style="white-space:nowrap;color:var(--warn)">消す</button></div>
+      <p class="sub">書き出し済みのファイルは消えません。手で削除してください。</p>
+    </div>
+  </section>
+</main>
+<script type="module" src="app.js"></script>
+</body>
+</html>

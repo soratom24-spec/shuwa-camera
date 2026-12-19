@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>単語リスト｜手話データ集め</title><link rel="icon" href="data:,"><link rel="stylesheet" href="site.css"></head>
+<body>
+<nav class="top"><b>手話データ集め</b><a href="./" >ホーム</a><a href="camera/" >手話カメラ</a><a href="words.html" aria-current="page">単語リスト</a><a href="yubimoji.html" >指文字リスト</a></nav>
+<main>
+<h1>単語リスト</h1>
+<p class="sub">手話検定5級相当の317語（暫定）。公式の単語リストではありません。手話検定の表し方は、日本手話と違うことがあります。</p>
+<input id="q" type="search" placeholder="言葉を探す（例：ありがとう）" aria-label="言葉を探す">
+<div class="chips" id="chips"></div>
+<p class="sub"><span id="count"></span>　<a class="btn" href="data/words.csv" download="検証単語リスト_5級相当.csv">CSVをダウンロード（確認欄つき）</a></p>
+<table><thead><tr><th>ID</th><th>言葉</th><th>分類</th></tr></thead><tbody id="rows"></tbody></table>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+let words = [], cat = "すべて";
+function draw() {
+  const q = $("q").value.trim();
+  const hit = words.filter((w) => (cat === "すべて" || w.cat === cat) && (!q || w.word.includes(q)));
+  $("count").textContent = hit.length + "語";
+  $("rows").replaceChildren(...hit.map((w) => {
+    const tr = document.createElement("tr");
+    [["", w.id], ["w", w.word], ["", w.cat]].forEach(([c, t]) => { const td = document.createElement("td"); if (c) td.className = c; td.textContent = t; tr.append(td); });
+    return tr;
+  }));
+}
+fetch("data/words.json").then((r) => r.json()).then((d) => {
+  words = d;
+  const cats = ["すべて", ...new Set(d.map((w) => w.cat))];
+  $("chips").replaceChildren(...cats.map((c) => {
+    const b = document.createElement("button");
+    b.textContent = c === "すべて" ? "すべて（" + d.length + "）" : c + "（" + d.filter((w) => w.cat === c).length + "）";
+    b.setAttribute("aria-pressed", String(c === cat));
+    b.onclick = () => { cat = c; document.querySelectorAll("#chips button").forEach((x) => x.setAttribute("aria-pressed", String(x === b))); draw(); };
+    return b;
+  }));
+  draw();
+});
+$("q").oninput = draw;
+</script></body></html>

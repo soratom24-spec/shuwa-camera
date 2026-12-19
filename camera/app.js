@@ -1,0 +1,483 @@
+import { frameFeatures, toSequence, classify, calibrate, evaluate, toCsv, DIALECTS, dialectOf } from "./core.js";
+
+const MEDIAPIPE = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.4.0";
+const MODELS = "https://storage.googleapis.com/mediapipe-models";
+const DEFAULT_WORDS = ["痛い", "トイレ", "寒い", "水", "大丈夫"];
+const ID_PATTERN = /^[A-Za-z0-9_-]{1,12}$/;
+const END_AFTER_MS = 500;   // 手を下ろしてこれだけ経ったら区切る
+const MAX_MS = 5000;
+
+const $ = (id) => document.getElementById(id);
+const video = $("video"), canvas = $("points"), ctx = canvas.getContext("2d");
+
+let samples = [];
+let words = loadWords();
+let limit = null;           // 「分かりません」の境目。データが変わったら作り直す
+let tab = "read";
+let detectors = null;
+let capture = null;         // いま取り込んでいる1回分
+let waitHandsDown = false;
+let countdown = false;
+
+// ---- 保存（このブラウザの中だけ） ----
+const db = await new Promise((resolve, reject) => {
+  const req = indexedDB.open("shuwa-camera", 1);
+  req.onupgradeneeded = () => req.result.createObjectStore("samples", { keyPath: "uid" });
+  req.onsuccess = () => resolve(req.result);
+  req.onerror = () => reject(req.error);
+});
+
+function store(mode, run) {
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction("samples", mode);
+    const req = run(tx.objectStore("samples"));
+    tx.oncomplete = () => resolve(req?.result);
+    tx.onerror = tx.onabort = () => reject(tx.error);
+  });
+}
+
+async function reload() {
+  const all = await store("readonly", (s) => s.getAll());
+  samples = all.map((s) => ({ ...s, seq: toSequence(s.frames) })).filter((s) => s.seq)
+    .sort((a, b) => a.createdAt - b.createdAt);
+  for (const s of samples) if (!words.includes(s.word)) words.push(s.word);
+  limit = null;
+  render();
+}
+
+function loadWords() {
+  try {
+    const saved = JSON.parse(localStorage.getItem("shuwa-words"));
+    if (Array.isArray(saved) && saved.length) return saved;
+  } catch { /* 壊れていたら初期の5語に戻す */ }
+  return [...DEFAULT_WORDS];
+}
+
+// ---- 画面 ----
+function el(tag, text, attrs = {}) {
+  const node = document.createElement(tag);
+  if (text !== undefined) node.textContent = text;
+  Object.assign(node, attrs);
+  return node;
+}
+
+function row(cells, tag = "td") {
+  const tr = el("tr");
+  for (const c of cells) {
+    const td = el(tag);
+    td.append(c);
+    tr.append(td);
+  }
+  return tr;
+}
+
+function options(select, values) {
+  const current = select.value;
+  select.replaceChildren(...values.map((v) => el("option", v)));
+  if (values.includes(current)) select.value = current;
+}
+
+const speakers = () => [...new Set(samples.map((s) => s.speakerId))].sort();
+const message = (text) => { $("msg").textContent = text; };
+
+function render() {
+  options($("word"), words);
+  options($("dialect"), DIALECTS);
+  const who = speakers();
+  options($("testSpeaker"), who);
+  options($("delSpeaker"), who);
+
+  $("countHead").replaceChildren(row(["言葉", ...who, "計", "方言別"], "th"));
+  $("counts").replaceChildren(...words.map((w) => {
+    const mine = samples.filter((s) => s.word === w);
+    const byDialect = new Map();
+    for (const s of mine) byDialect.set(dialectOf(s), (byDialect.get(dialectOf(s)) ?? 0) + 1);
+    const split = byDialect.size > 1 || (byDialect.size === 1 && !byDialect.has(DIALECTS[0]))
+      ? [...byDialect].map(([d, n]) => `${d.replace(/（.*）/, "")}${n}`).join("・") : "";
+    return row([w, ...who.map((p) => String(mine.filter((s) => s.speakerId === p).length)), String(mine.length), split]);
+  }));
+
+  $("recent").replaceChildren(...samples.slice(-8).reverse().map((s) => {
+    const actions = el("div", undefined, { className: "row" });
+    if (s.video) actions.append(el("button", "見る", { onclick: () => play(s) }));
+    actions.append(el("button", "消す", {
+      onclick: async () => { await store("readwrite", (o) => o.delete(s.uid)); $("replay").hidden = true; await reload(); },
+    }));
+    return row([`${s.word}（${s.speakerId}・${dialectOf(s)}）`, actions]);
+  }));
+}
+
+function play(sample) {
+  const replay = $("replay");
+  URL.revokeObjectURL(replay.src);
+  replay.src = URL.createObjectURL(sample.video);
+  replay.hidden = false;
+  replay.play();
+}
+
+for (const button of document.querySelectorAll("[data-tab]")) {
+  button.onclick = () => {
+    tab = button.dataset.tab;
+    document.querySelectorAll("[data-tab]").forEach((b) => b.setAttribute("aria-selected", String(b === button)));
+    document.querySelectorAll("[data-panel]").forEach((p) => { p.hidden = p.dataset.panel !== tab; });
+    cancelCapture();
+    $("result").textContent = "";
+    $("reason").textContent = "";
+    message("");
+  };
+}
+
+// ---- カメラと読み取り部品 ----
+async function createDetectors() {
+  const vision = await import(`${MEDIAPIPE}/vision_bundle.mjs`);
+  const files = await vision.FilesetResolver.forVisionTasks(`${MEDIAPIPE}/wasm`);
+  const make = async (Task, path, extra) => {
+    const options = (delegate) => ({
+      baseOptions: { modelAssetPath: `${MODELS}/${path}`, delegate },
+      runningMode: "VIDEO",
+      ...extra,
+    });
+    try { return await Task.createFromOptions(files, options("GPU")); }
+    catch { return await Task.createFromOptions(files, options("CPU")); }
+  };
+  return {
+    hand: await make(vision.HandLandmarker, "hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task", { numHands: 2 }),
+    pose: await make(vision.PoseLandmarker, "pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task", { numPoses: 1 }),
+  };
+}
+
+$("start").onclick = async () => {
+  $("start").disabled = true;
+  message("");
+  try {
+    $("status").textContent = "カメラの許可を待っています…";
+    video.srcObject = await navigator.mediaDevices.getUserMedia({
+      video: { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 60 } }, audio: false,
+    });
+    await video.play();
+    $("status").textContent = "読み取りの部品を読み込んでいます（初回は少しかかります）…";
+    detectors ??= await createDetectors();
+    $("start").hidden = true;
+    requestAnimationFrame(loop);
+  } catch (error) {
+    console.error(error);
+    video.srcObject?.getTracks().forEach((t) => t.stop());
+    $("status").textContent = "カメラは止まっています。";
+    message(error.name === "NotAllowedError"
+      ? "カメラが許可されていません。ブラウザの設定で許可してください。"
+      : "始められませんでした。インターネットにつながっているか確かめてください。");
+    $("start").disabled = false;
+  }
+};
+
+// 肩は大きさの基準なので、写っていないのに推測された位置は使わない。
+function shouldersVisible(body) {
+  const [l, r] = [body[11], body[12]];
+  return [l, r].every((p) => (p.visibility ?? 0) > 0.5 && p.x > 0 && p.x < 1 && p.y > 0 && p.y < 1)
+    && Math.abs(l.x - r.x) > 0.05;
+}
+
+let lastVideoTime = -1;
+function loop() {
+  if (video.readyState >= 2 && video.currentTime !== lastVideoTime) {
+    lastVideoTime = video.currentTime;
+    const w = video.videoWidth, h = video.videoHeight;
+    const now = performance.now();
+    const px = (p) => [Math.round(p.x * w * 10) / 10, Math.round(p.y * h * 10) / 10];
+    try {
+      const hands = detectors.hand.detectForVideo(video, now).landmarks.map((l) => l.map(px));
+      const body = detectors.pose.detectForVideo(video, now).landmarks[0];
+      const pose = body && shouldersVisible(body) ? body.map(px) : null;
+      const frame = { t: Math.round(now), hands, pose };
+      draw(frame, w, h);
+      $("status").textContent = pose ? `肩：見えています／手：${hands.length}本` : "肩が見えません。少し離れてください。";
+      follow(frame, w, h);
+    } catch (error) {
+      console.error(error);
+      message("読み取り中にエラーが起きました。ページを読み込み直してください。");
+      return;
+    }
+  }
+  requestAnimationFrame(loop);
+}
+
+function draw(frame, w, h) {
+  if (canvas.width !== w) { canvas.width = w; canvas.height = h; }
+  ctx.clearRect(0, 0, w, h);
+  const dot = (p, color, r) => { ctx.fillStyle = color; ctx.beginPath(); ctx.arc(p[0], p[1], r, 0, 7); ctx.fill(); };
+  for (const hand of frame.hands) for (const p of hand) dot(p, "#3ee0ad", 4);
+  if (frame.pose) for (const i of [0, 11, 12, 15, 16]) dot(frame.pose[i], "#ffd166", 6);
+}
+
+// ---- 1回分の区切り ----
+function follow(frame, width, height) {
+  const raised = frameFeatures(frame)?.raised ?? false;
+  if (!raised) waitHandsDown = false;
+
+  if (!capture) {
+    if (tab === "read" && raised && !waitHandsDown && !countdown) capture = newCapture("read", frame.t);
+    else return;
+  }
+  capture.frames.push(frame);
+  capture.width = width;
+  capture.height = height;
+  if (raised) capture.lastRaised = frame.t;
+
+  if (capture.lastRaised === null) {
+    if (frame.t - capture.startedAt > MAX_MS) { cancelCapture(); message("手が見えませんでした。もう一度録ってください。"); }
+    return;
+  }
+  const tooLong = frame.t - capture.startedAt > MAX_MS;
+  if (frame.t - capture.lastRaised > END_AFTER_MS || tooLong) {
+    waitHandsDown = tooLong;
+    finishCapture();
+  }
+}
+
+function newCapture(mode, startedAt, extra = {}) {
+  $("badge").hidden = mode !== "record";
+  return { mode, startedAt, frames: [], lastRaised: null, ...extra };
+}
+
+function cancelCapture() {
+  if (capture?.recorder?.state === "recording") capture.recorder.stop();
+  capture = null;
+  $("badge").hidden = true;
+}
+
+async function finishCapture() {
+  const done = capture;
+  capture = null;
+  $("badge").hidden = true;
+  const videoBlob = done.recorder ? await stopRecorder(done) : null;
+  const seq = toSequence(done.frames);
+  if (!seq) { message("短すぎて読めませんでした。"); return; }
+  message("");
+  if (done.mode === "read") showReading(seq);
+  else await saveSample(done, videoBlob);
+}
+
+function showReading(seq) {
+  limit ??= calibrate(samples);
+  const r = classify(seq, samples, { maxDist: limit, strictness: Number($("strict").value) });
+  $("result").textContent = r.word ?? "分かりません";
+  const form = r.word && dialectOf(r) !== DIALECTS[0] ? `／表し方：${dialectOf(r)}` : "";
+  $("reason").textContent = r.word ? `自信：${r.level}${form}` : r.reason;
+  const time = new Date().toLocaleTimeString("ja-JP");
+  $("history").prepend(row([time, r.word ? `${r.word}（自信：${r.level}）` : "分かりません"]));
+  while ($("history").children.length > 8) $("history").lastChild.remove();
+}
+
+// ---- 登録 ----
+function startRecorder() {
+  if (!window.MediaRecorder) return {};
+  const mime = ["video/mp4", "video/webm"].find((m) => MediaRecorder.isTypeSupported(m));
+  const recorder = new MediaRecorder(video.srcObject, mime ? { mimeType: mime } : undefined);
+  const chunks = [];
+  recorder.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
+  recorder.start();
+  return { recorder, chunks };
+}
+
+function stopRecorder({ recorder, chunks }) {
+  return new Promise((resolve) => {
+    recorder.onstop = () => resolve(new Blob(chunks, { type: recorder.mimeType }));
+    recorder.stop();
+  });
+}
+
+function recordForm() {
+  const form = {
+    word: $("word").value,
+    speakerId: $("speaker").value.trim(),
+    consentId: $("consent").value.trim(),
+    signType: $("signType").value,
+    dialect: $("dialect").value,
+    dialectNote: $("dialectNote").value.trim().slice(0, 30),
+  };
+  if (!detectors) return "先に「カメラを始める」を押してください。";
+  if (!ID_PATTERN.test(form.speakerId)) return "話者IDを半角の英数字で入れてください（例：S01）。";
+  if (!ID_PATTERN.test(form.consentId)) return "同意IDを半角の英数字で入れてください（例：C01）。";
+  if (!$("agreed").checked) return "同意をもらってからチェックを入れてください。";
+  return form;
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function record() {
+  if (countdown || capture) return;
+  const form = recordForm();
+  if (typeof form === "string") { message(form); return; }
+  message("");
+  $("result").textContent = "";
+  $("reason").textContent = "";
+  countdown = true;
+  for (const n of ["2", "1"]) { $("overlay").textContent = n; await sleep(800); }
+  $("overlay").textContent = "";
+  countdown = false;
+  if (tab !== "record") return;
+  capture = newCapture("record", performance.now(), { form, ...startRecorder() });
+}
+
+async function saveSample({ form, frames, width, height }, videoBlob) {
+  const sample = {
+    uid: crypto.randomUUID(), ...form,
+    date: new Date().toLocaleDateString("sv-SE"), createdAt: Date.now(),
+    width, height, frames, video: videoBlob,
+  };
+  try {
+    await store("readwrite", (o) => o.put(sample));
+  } catch (error) {
+    console.error(error);
+    message("保存できませんでした。空き容量を確かめてください。");
+    return;
+  }
+  await reload();
+  const count = samples.filter((s) => s.word === form.word && s.speakerId === form.speakerId).length;
+  $("result").textContent = `${form.word}：${count}本目を保存`;
+}
+
+$("record").onclick = (e) => { e.currentTarget.blur(); record(); };
+document.addEventListener("keydown", (e) => {
+  if (e.code !== "Space" || tab !== "record" || e.repeat) return;
+  if (e.target.matches("input[type=text], select, button")) return;
+  e.preventDefault();
+  record();
+});
+
+$("addWord").onclick = () => {
+  const word = $("newWord").value.trim();
+  if (!word) return;
+  if (!words.includes(word)) words.push(word);
+  localStorage.setItem("shuwa-words", JSON.stringify(words));
+  $("newWord").value = "";
+  render();
+  $("word").value = word;
+};
+
+// ---- 確かめる ----
+$("runCheck").onclick = () => {
+  const who = $("testSpeaker").value;
+  const out = $("checkResult");
+  if (!who) { out.textContent = "先に「登録する」でデータを録ってください。"; return; }
+  const r = evaluate(samples, who, Number($("strict").value));
+  if (!r.total) { out.textContent = "調べられる録画がありません。同じ言葉を、ほかの人にも録ってもらってください。"; return; }
+  const rate = Math.round((r.correct / r.total) * 100);
+  const wordCount = new Set(r.rows.map((x) => x.expected)).size;
+  const verdict = !r.crossSpeaker
+    ? "1人のデータだけなので、合格判定はできません（本人の中での確認です）。"
+    : wordCount < 5 || r.total < 25
+      ? `参考の数字です。合格判定には、5語を各5本以上（計25本）録った人が必要です（今は${wordCount}語・${r.total}本）。`
+      : rate >= 80 ? "合格です。" : "まだ合格ではありません。";
+  const nodes = [
+    el("div", `${rate}%`, { style: "font-size:40px;font-weight:600" }),
+    el("div", `${r.total}本中 正解${r.correct}／分からない${r.unknown}／間違い${r.wrong}`),
+    el("p", verdict),
+  ];
+  const dialects = [...new Set(r.rows.map((x) => x.dialect))];
+  if (dialects.length > 1) {
+    const table = el("table");
+    table.append(row(["方言", "本数", "正解率"], "th"), ...dialects.map((d) => {
+      const part = r.rows.filter((x) => x.dialect === d);
+      return row([d, String(part.length), `${Math.round((part.filter((x) => x.got === x.expected).length / part.length) * 100)}%`]);
+    }));
+    nodes.push(table);
+  }
+  const misses = new Map();
+  for (const x of r.rows) {
+    if (x.got === x.expected) continue;
+    const key = `${x.expected} → ${x.got ?? "分からない"}`;
+    misses.set(key, (misses.get(key) ?? 0) + 1);
+  }
+  if (misses.size) {
+    const table = el("table");
+    table.append(row(["外れ方", "本数"], "th"), ...[...misses].map(([k, v]) => row([k, String(v)])));
+    nodes.push(table);
+  }
+  out.replaceChildren(...nodes);
+};
+
+// ---- 書き出し・読み込み・削除 ----
+const fileName = (s) => `${s.speakerId}_${s.uid.slice(0, 8)}.${s.video?.type.includes("mp4") ? "mp4" : "webm"}`;
+
+function landmarksJson() {
+  return JSON.stringify({
+    version: 1,
+    samples: samples.map(({ video: _v, seq: _s, ...rest }) => rest),
+  });
+}
+
+function download(name, text) {
+  const a = el("a", undefined, { href: URL.createObjectURL(new Blob([text], { type: "application/json" })), download: name });
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+$("exportJson").onclick = () => {
+  if (!samples.length) { message("書き出すデータがありません。"); return; }
+  download("landmarks.json", landmarksJson());
+};
+
+$("exportFolder").onclick = async () => {
+  if (!samples.length) { message("書き出すデータがありません。"); return; }
+  if (!window.showDirectoryPicker) { message("この機能は Google Chrome で使ってください。"); return; }
+  try {
+    const root = await window.showDirectoryPicker({ mode: "readwrite" });
+    const stamp = new Date().toLocaleString("sv-SE").replace(/[^0-9]/g, "").slice(0, 14);
+    const dir = await root.getDirectoryHandle(`shuwa-data-${stamp}`, { create: true });
+    const videos = await dir.getDirectoryHandle("videos", { create: true });
+    const write = async (folder, name, data) => {
+      const out = await (await folder.getFileHandle(name, { create: true })).createWritable();
+      await out.write(data);
+      await out.close();
+    };
+    for (const s of samples) if (s.video) await write(videos, fileName(s), s.video);
+    await write(dir, "data.csv", toCsv(samples.map((s) => ({ ...s, fileName: s.video ? fileName(s) : "" }))));
+    await write(dir, "landmarks.json", landmarksJson());
+    message(`書き出しました：shuwa-data-${stamp}`);
+  } catch (error) {
+    if (error.name !== "AbortError") { console.error(error); message("書き出せませんでした。"); }
+  }
+};
+
+function validSample(s) {
+  const points = (list, n) => Array.isArray(list) && list.length === n && list.every((p) => Array.isArray(p) && p.every(Number.isFinite));
+  return s && typeof s.uid === "string" && typeof s.word === "string" && s.word.length <= 30
+    && ID_PATTERN.test(s.speakerId) && ID_PATTERN.test(s.consentId)
+    && typeof s.signType === "string" && typeof s.date === "string" && Array.isArray(s.frames)
+    && (s.dialect === undefined || DIALECTS.includes(s.dialect))
+    && (s.dialectNote === undefined || (typeof s.dialectNote === "string" && s.dialectNote.length <= 30))
+    && s.frames.every((f) => Number.isFinite(f.t) && Array.isArray(f.hands) && f.hands.every((h) => points(h, 21))
+      && (f.pose === null || points(f.pose, 33)));
+}
+
+$("importJson").onchange = async (event) => {
+  const file = event.target.files[0];
+  if (!file) return;
+  try {
+    const data = JSON.parse(await file.text());
+    const incoming = data.samples.filter(validSample);
+    const have = new Set(samples.map((s) => s.uid));
+    const fresh = incoming.filter((s) => !have.has(s.uid));
+    await store("readwrite", (o) => { for (const s of fresh) o.put({ ...s, video: null }); });
+    await reload();
+    message(`${fresh.length}本を読み込みました。`);
+  } catch (error) {
+    console.error(error);
+    message("このファイルは読み込めません。");
+  }
+  event.target.value = "";
+};
+
+$("delete").onclick = async () => {
+  const who = $("delSpeaker").value;
+  if (!who) return;
+  const mine = samples.filter((s) => s.speakerId === who);
+  if (!confirm(`${who} の録画 ${mine.length}本を消します。元に戻せません。`)) return;
+  await store("readwrite", (o) => { for (const s of mine) o.delete(s.uid); });
+  $("replay").hidden = true;
+  await reload();
+  message(`${who} のデータを消しました。`);
+};
+
+await reload();

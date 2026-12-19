@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>指文字リスト｜手話データ集め</title><link rel="icon" href="data:,"><link rel="stylesheet" href="site.css"></head>
+<body>
+<nav class="top"><b>手話データ集め</b><a href="./" >ホーム</a><a href="camera/" >手話カメラ</a><a href="words.html" >単語リスト</a><a href="yubimoji.html" aria-current="page">指文字リスト</a></nav>
+<main>
+<h1>指文字リスト</h1>
+<p class="sub">86項目。手の形と動きは、ろう者に確認して、あとから入れます。</p>
+<p><a class="btn" href="data/yubimoji.csv" download="指文字リスト.csv">CSVをダウンロード（確認欄つき）</a></p>
+<div id="groups"></div>
+</main>
+<script>
+fetch("data/yubimoji.json").then((r) => r.json()).then((d) => {
+  const by = new Map();
+  for (const y of d) { if (!by.has(y.cat)) by.set(y.cat, []); by.get(y.cat).push(y); }
+  document.getElementById("groups").replaceChildren(...[...by].flatMap(([cat, items]) => {
+    const h = document.createElement("h3"); h.textContent = cat + "（" + items.length + "）";
+    const g = document.createElement("div"); g.className = "grid";
+    g.append(...items.map((y) => { const c = document.createElement("div"); c.className = "cell"; const b = document.createElement("b"); b.textContent = y.ch; const s = document.createElement("span"); s.textContent = y.id; c.append(b, s); return c; }));
+    return [h, g];
+  }));
+});
+</script></body></html>
