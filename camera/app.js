@@ -1,5 +1,5 @@
-import { frameFeatures, toSequence, classify, calibrate, evaluate, toCsv, DIALECTS, dialectOf } from "./core.js?v=036cacd0";
-import { openDb, tx, getMeta, setMeta, validSample, videoName, folderSupported, pickFolder, folderPermission, syncFolder, writeSample, deleteFromFolder, getUsers, saveUsers, writeUsers } from "./store.js?v=036cacd0";
+import { frameFeatures, toSequence, classify, calibrate, evaluate, toCsv, DIALECTS, dialectOf } from "./core.js?v=008093fd";
+import { openDb, tx, getMeta, setMeta, validSample, videoName, folderSupported, pickFolder, folderPermission, syncFolder, writeSample, deleteFromFolder, getUsers, saveUsers, writeUsers } from "./store.js?v=008093fd";
 
 const MEDIAPIPE = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.4.0";
 const MODELS = "https://storage.googleapis.com/mediapipe-models";
@@ -20,9 +20,11 @@ let capture = null;         // いま取り込んでいる1回分
 let waitHandsDown = false;
 let countdown = false;
 let folder = null;          // つながっている保存フォルダ
-let listWords = [];         // 単語リストの言葉
-let listYubi = [];          // 指文字リストの文字（登録するときの言葉は「指文字・あ」の形）
+let listItems = [];         // 単語リストの { word, cat }
+let listYubi = [];          // 指文字リストの { ch, cat }（登録するときの言葉は「指文字・あ」の形）
 const YUBI = "指文字・";
+const CAT_YUBI = "指文字", CAT_EXTRA = "追加した言葉";
+let catPick = localStorage.getItem("shuwa-word-cat") || "";   // 「分類」の選択
 let current = null;         // ログイン中のユーザー { speakerId, name, consentId, signType }。ログインなしのときは null
 let guest = false;          // ログインせずに使っている（読み取り・確かめるだけ）
 let users = [];             // 登録ずみのユーザー（名前つき）
@@ -236,29 +238,47 @@ $("toLogin").onclick = () => { location.hash = "login"; route(); };
 $("goCheck").onclick = () => { location.hash = "check"; route(); };
 $("goGuest").onclick = () => { location.hash = "guest"; route(); };
 
+// 言葉がどの分類か
+const catOf = (w) => w.startsWith(YUBI) ? CAT_YUBI : (listItems.find((x) => x.word === w)?.cat ?? CAT_EXTRA);
+
 function wordSelect() {
-  const select = $("word"), current = select.value;
+  const select = $("word"), catSelect = $("wordCat"), current = select.value;
   const count = (w) => samples.filter((s) => s.word === w).length;
   const label = (w, text) => el("option", count(w) ? `${text}（${count(w)}本）` : text, { value: w });
-  const plain = (w) => !w.startsWith(YUBI);
-  const mine = el("optgroup", undefined, { label: "登録ずみ・追加した言葉" });
-  mine.append(...words.filter(plain).map((w) => label(w, w)));
-  const groups = [mine];
-  const rest = listWords.filter((w) => !words.includes(w));
-  if (rest.length) {
-    const g = el("optgroup", undefined, { label: "単語リスト（まだ登録なし）" });
-    g.append(...rest.map((w) => el("option", w, { value: w })));
-    groups.push(g);
+  const extra = words.filter((w) => catOf(w) === CAT_EXTRA);
+  const listCats = [...new Set(listItems.map((x) => x.cat))];
+  const cats = [...listCats, ...(listYubi.length ? [CAT_YUBI] : []), ...(extra.length || !listCats.length ? [CAT_EXTRA] : [])];
+
+  // 分類（登録ずみの数／全体の数つき）
+  const inCat = (c) => c === CAT_YUBI ? listYubi.map((y) => YUBI + y.ch) : c === CAT_EXTRA ? extra : listItems.filter((x) => x.cat === c).map((x) => x.word);
+  catSelect.replaceChildren(...cats.map((c) => {
+    const ws = inCat(c), done = ws.filter((w) => count(w)).length;
+    return el("option", c === CAT_EXTRA ? `${c}（${ws.length}）` : `${c}（登録 ${done}/${ws.length}）`, { value: c });
+  }));
+  const cat = cats.includes(catPick) ? catPick : cats[0];
+  catSelect.value = cat;
+
+  // 言葉（選んだ分類の分だけ）
+  if (cat === CAT_YUBI) {
+    const by = new Map();
+    for (const y of listYubi) { if (!by.has(y.cat)) by.set(y.cat, []); by.get(y.cat).push(y); }
+    select.replaceChildren(...[...by].map(([c, items]) => {
+      const g = el("optgroup", undefined, { label: c });
+      g.append(...items.map((y) => label(YUBI + y.ch, y.ch)));
+      return g;
+    }));
+  } else {
+    select.replaceChildren(...inCat(cat).map((w) => label(w, w)));
   }
-  if (listYubi.length) {
-    const done = listYubi.filter((c) => count(YUBI + c)).length;
-    const g = el("optgroup", undefined, { label: `指文字（${done}/${listYubi.length}種を登録ずみ）` });
-    g.append(...listYubi.map((c) => label(YUBI + c, `指文字　${c}`)));
-    groups.push(g);
-  }
-  select.replaceChildren(...groups);
   if ([...select.options].some((o) => o.value === current)) select.value = current;
 }
+
+$("wordCat").onchange = () => {
+  catPick = $("wordCat").value;
+  localStorage.setItem("shuwa-word-cat", catPick);
+  $("word").replaceChildren();   // 前の分類の言葉は残さない
+  wordSelect();
+};
 
 const speakers = () => [...new Set(samples.map((s) => s.speakerId))].sort();
 const message = (text) => { $("msg").textContent = text; };
@@ -536,6 +556,8 @@ $("addWord").onclick = () => {
   if (!words.includes(word)) words.push(word);
   localStorage.setItem("shuwa-words", JSON.stringify(words));
   $("newWord").value = "";
+  catPick = catOf(word);
+  localStorage.setItem("shuwa-word-cat", catPick);
   render();
   $("word").value = word;
 };
@@ -739,11 +761,11 @@ async function initFolder() {
 $("folderChange").onclick = chooseFolder;
 
 fetch("../data/words.json").then((r) => (r.ok ? r.json() : [])).then((d) => {
-  listWords = [...new Set(d.map((x) => x.word))];
+  listItems = d.map((x) => ({ word: x.word, cat: x.cat }));
   render();
 }).catch(() => { /* 単語リストがない場所（手元の確認用）では、言葉の候補が出ないだけ */ });
 fetch("../data/yubimoji.json").then((r) => (r.ok ? r.json() : [])).then((d) => {
-  listYubi = [...new Set(d.map((x) => x.ch))];
+  listYubi = d.map((x) => ({ ch: x.ch, cat: x.cat }));
   render();
 }).catch(() => { /* 指文字リストがない場所では、選択肢に出ないだけ */ });
 
