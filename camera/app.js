@@ -1,5 +1,5 @@
-import { frameFeatures, toSequence, classify, calibrate, evaluate, toCsv, DIALECTS, dialectOf } from "./core.js";
-import { openDb, tx, getMeta, setMeta, validSample, videoName, folderSupported, pickFolder, folderPermission, syncFolder, writeSample, deleteFromFolder, getUsers, saveUsers, writeUsers } from "./store.js";
+import { frameFeatures, toSequence, classify, calibrate, evaluate, toCsv, DIALECTS, dialectOf } from "./core.js?v=1e3a648e";
+import { openDb, tx, getMeta, setMeta, validSample, videoName, folderSupported, pickFolder, folderPermission, syncFolder, writeSample, deleteFromFolder, getUsers, saveUsers, writeUsers } from "./store.js?v=1e3a648e";
 
 const MEDIAPIPE = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.4.0";
 const MODELS = "https://storage.googleapis.com/mediapipe-models";
