@@ -68,6 +68,7 @@
   .err { color:var(--warn); min-height:1.6em; font-size:14px; margin:8px 6px 0; }
   .who { display:flex; gap:10px; align-items:center; margin:0 0 12px; padding:6px 8px 6px 16px; background:var(--soft); border-radius:999px; font-size:13px; }
   .who span { flex:1; }
+  .who button.quit { background:var(--dark); color:#fff; }
   .who button { flex:none; padding:4px 14px; font-size:12px; box-shadow:none; }
   .top { max-width:1320px; margin:0 auto; padding:6px 28px 0; }
   .folder { display:flex; gap:10px; align-items:center; background:var(--soft); border-radius:22px; padding:10px 16px; font-size:13px; margin-bottom:12px; }
@@ -109,7 +110,19 @@
       <button id="goCheck">確かめる</button>
       <button id="goGuest">ログインせず、読み取りだけ使う</button>
     </div>
-    <p id="loginMsg" class="err" role="alert"></p><p class="sub" style="text-align:right">版 1e3a648e</p>
+    <p id="loginMsg" class="err" role="alert"></p><p class="sub" style="text-align:right">版 609c30fa</p>
+  </div>
+</section>
+
+<section id="byeView" class="login" hidden>
+  <div class="card">
+    <h2>終了しました</h2>
+    <p id="byeText" class="sub"></p>
+    <p class="sub">このタブは、閉じて大丈夫です。</p>
+    <div class="row2">
+      <button id="byeAgain">もう一度、ユーザーを選ぶ</button>
+      <button id="byeHome">ホームへ</button>
+    </div>
   </div>
 </section>
 
@@ -129,7 +142,7 @@
   </section>
 
   <section class="card">
-    <div id="userBar" class="who"><span id="whoNow"></span><button id="toLogin">ユーザーを変える</button></div>
+    <div id="userBar" class="who"><span id="whoNow"></span><button id="toLogin">ユーザーを変える</button><button id="quit" class="quit">終了する</button></div>
     <nav role="tablist">
       <button role="tab" data-tab="read" aria-selected="true">読み取る</button>
       <button role="tab" data-tab="record" aria-selected="false">登録する</button>
@@ -187,6 +200,6 @@
     </div>
   </section>
 </main>
-<script type="module" src="app.js?v=1e3a648e"></script>
+<script type="module" src="app.js?v=609c30fa"></script>
 </body>
 </html>

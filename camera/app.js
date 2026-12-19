@@ -1,5 +1,5 @@
-import { frameFeatures, toSequence, classify, calibrate, evaluate, toCsv, DIALECTS, dialectOf } from "./core.js?v=1e3a648e";
-import { openDb, tx, getMeta, setMeta, validSample, videoName, folderSupported, pickFolder, folderPermission, syncFolder, writeSample, deleteFromFolder, getUsers, saveUsers, writeUsers } from "./store.js?v=1e3a648e";
+import { frameFeatures, toSequence, classify, calibrate, evaluate, toCsv, DIALECTS, dialectOf } from "./core.js?v=609c30fa";
+import { openDb, tx, getMeta, setMeta, validSample, videoName, folderSupported, pickFolder, folderPermission, syncFolder, writeSample, deleteFromFolder, getUsers, saveUsers, writeUsers } from "./store.js?v=609c30fa";
 
 const MEDIAPIPE = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.4.0";
 const MODELS = "https://storage.googleapis.com/mediapipe-models";
@@ -169,11 +169,42 @@ $("userDecide").onclick = async () => {
   await login(user);
 };
 
+// カメラを止めて、読み取りも止める（映像はどこにも送られていない）
+function stopCamera() {
+  cancelCapture();
+  video.srcObject?.getTracks().forEach((t) => t.stop());
+  video.srcObject = null;
+  $("status").textContent = "カメラは止まっています。";
+  $("start").hidden = false;
+  $("start").disabled = false;
+  const c = $("points").getContext("2d");
+  c.clearRect(0, 0, $("points").width, $("points").height);
+}
+
+function quit() {
+  stopCamera();
+  const mine = current ? samples.filter((s) => s.speakerId === current.speakerId).length : 0;
+  const lines = [
+    "カメラを止めて、ログアウトしました。",
+    current ? `${current.name} さんの録画 ${mine}本は、保存されています。` : "",
+    folder ? "保存フォルダにも、保存ずみです。" : "（保存フォルダをつないでいないので、データはこのブラウザの中にあります。）",
+  ].filter(Boolean);
+  $("byeText").textContent = lines.join("　");
+  current = null; guest = false;
+  location.hash = "bye";
+  route();
+  try { window.close(); } catch { /* 自分で開いたタブでなければ閉じられない。画面の案内に従ってもらう */ }
+}
+$("quit").onclick = quit;
+$("byeAgain").onclick = () => { location.hash = "login"; route(); };
+$("byeHome").onclick = () => { location.href = "../"; };
+
 // ---- 画面の切り替え（ログイン画面 ⇄ 読み取る・登録する…） ----
 function selectTab(name) { document.querySelector(`[data-tab=${name}]`).click(); }
 
 function showLogin() {
-  cancelCapture();
+  stopCamera();
+  $("byeView").hidden = true;
   current = null; guest = false;
   $("loginView").hidden = false;
   $("appView").hidden = true;
@@ -183,6 +214,7 @@ function showLogin() {
 
 function showApp(tabName) {
   $("loginView").hidden = true;
+  $("byeView").hidden = true;
   $("appView").hidden = false;
   renderUsers();
   if (tabName) selectTab(tabName);
@@ -193,6 +225,8 @@ function route() {
   if (h === "app" && current) showApp("read");
   else if (h === "check") { guest = true; showApp("check"); }
   else if (h === "guest") { guest = true; showApp("read"); }
+  else if (h === "bye" && !$("byeText").textContent) showLogin();
+  else if (h === "bye") { $("loginView").hidden = true; $("appView").hidden = true; $("byeView").hidden = false; }
   else showLogin();
 }
 window.addEventListener("hashchange", route);
@@ -320,6 +354,7 @@ function shouldersVisible(body) {
 
 let lastVideoTime = -1;
 function loop() {
+  if (!video.srcObject) return;   // カメラを止めたら、読み取りも止める
   if (video.readyState >= 2 && video.currentTime !== lastVideoTime) {
     lastVideoTime = video.currentTime;
     const w = video.videoWidth, h = video.videoHeight;
